@@ -1,11 +1,27 @@
 #pragma once
 
 #include <stdint.h>
-
+#include <string.h>
 #include "arch/x86_64/pci.h"
+#include "wifi_driver.h"
 
 #define RTL8723DE_VENDOR_ID 0x10EC
 #define RTL8723DE_DEVICE_ID 0xD723
+
+
+#define RTL8723DE_MMIO_BASE  0xFFFFC00000000000ULL
+#define RTL8723DE_MMIO_SIZE  0x10000ULL
+
+#define RTL_REG8(dev, offset) \
+    (*(volatile uint8_t *)((uintptr_t)(dev)->mmio_base + (offset)))
+
+#define RTL_REG16(dev, offset) \
+    (*(volatile uint16_t *)((uintptr_t)(dev)->mmio_base + (offset)))
+
+#define RTL_REG32(dev, offset) \
+    (*(volatile uint32_t *)((uintptr_t)(dev)->mmio_base + (offset)))
+
+const wifi_driver_ops_t *rtl8723de_get_ops(void);
 
 typedef enum
 {
@@ -37,6 +53,6 @@ typedef struct
 
 
 void pci_debug_root(void);
-void rtl8723de_pci_debug(void);
+// void rtl8723de_pci_debug(void);
 int rtl8723de_init(void);
 int rtl8723de_scan(void);

@@ -125,6 +125,13 @@ void SettingsController::refresh_network()
             networkList.push_back(InfoRow(entry.ssid, details));
         }
 
+
+        for(auto entry: wifiInfo.diags)
+        {
+            std::cout<<"wifiInfo.diags entry: "<<entry<<std::endl;
+
+            networkList.push_back(InfoRow("Diag Logs", entry));
+        }
         s.set_network_info(to_model(networkList));
     });
 }

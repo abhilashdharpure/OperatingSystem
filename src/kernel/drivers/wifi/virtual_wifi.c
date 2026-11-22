@@ -1,3 +1,6 @@
+
+// virtual_wifi.c
+
 #include <stdint.h>
 #include <string.h>
 
@@ -35,9 +38,6 @@ static inline void wifi_write(uint16_t reg, uint32_t value)
 {
     outl(wifi_io_base + reg, value);
 }
-
-
-
 
 int virtual_wifi_init(void)
 {

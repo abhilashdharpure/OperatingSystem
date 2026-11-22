@@ -492,8 +492,9 @@ void start(BootParams* bootParams, VbeModeInfo* fb_info)
     // log_info("Main", "Kernel After init_filesystem");
     boot_mark(1, 0x0000FF00);   
 
-    pci_debug_root();
+    // pci_debug_root();
     pci_scan();
+    pci_dump_network();
 
     if (e1000_init() == 0)
     {
@@ -526,9 +527,10 @@ void start(BootParams* bootParams, VbeModeInfo* fb_info)
     display_devices_init();
     drm_init();
 
-    rtl8723de_pci_debug();
-    rtl8723de_init();
+    // rtl8723de_pci_debug();
+    // rtl8723de_init();
     wifi_proc_init();
+    wifi_manager_init();
 
     battery_devices_init();
 

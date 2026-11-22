@@ -5,7 +5,9 @@
 #include "debug.h"
 #include "hal/vfs.h"
 #include "wifi.h"
+#include "wifi_driver.h"
 
+static int g_wifi_driver_ready;
 
 // int wifi_get_network(int index, wifi_network_t *out);
 // int wifi_get_network_count(void);
@@ -31,16 +33,11 @@ int wifi_get_network(int index, wifi_network_t *out)
     return 0;
 }
 
+
 int wifi_is_ready(void)
 {
-    if(g_wifi_network_count > 0)
-    {
-        return 1;
-    }
-
-    return 0;
+    return g_wifi_driver_ready;
 }
-
 
 static int text_read(
     struct file *f,
@@ -88,7 +85,6 @@ static int wifi_read(
         wifi_is_ready() ? "READY" : "NOT_READY",
         count
     );
-
 
     for (int i = 0; i < count; i++)
     {
@@ -145,7 +141,7 @@ static int wifi_read(
             wifi_network_t net = networks[i];
 
 
-            pos += ksnprintf(
+        pos += ksnprintf(
             t + pos,
             sizeof(t) - pos,
             "NETWORK=%s,%d:%d:%d:%d:%d:%d,%d,%d,%d\n",
@@ -158,16 +154,48 @@ static int wifi_read(
             net.bssid[5],
             net.signal,
             net.channel,
-            net.security);
-            }
+            net.security
+        );
+    }
+
+
+    // Read Diagnostic info
+    rtl8723de_diag_t diag;
+
+    if (rtl8723de_get_diagnostics(&diag) == 0)
+    {
+        log_info("WIFI", "Appending Diag logs");
+
+        // Append diagnostic information to proc output.
+                pos += ksnprintf(
+            t + pos,
+            sizeof(t) - pos,
+            "DIAG=%s, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d\\n",
+            diag.error,
+            diag.pci_found,
+            diag.bar2_valid,
+            diag.pci_enabled,
+            diag.mmio_mapped,
+            diag.pci_id,
+            diag.pci_class,
+            diag.bar0,
+            diag.bar2,
+            diag.bar3,
+            diag.bus,
+            diag.device,
+            diag.function,
+            diag.mmio_phys,
+            diag.mmio_size
+        );
+    }
+    else
+    {
+        log_info("WIFI", "Error while Appending Diag logs");
+    }
 
 
     return text_read(
-        f,
-        buf,
-        size,
-        t,
-        (size_t)pos
+        f, buf, size, t, (size_t)pos
     );
 }
 

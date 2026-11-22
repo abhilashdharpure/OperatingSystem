@@ -19,8 +19,6 @@ void pci_write32(uint8_t b, uint8_t d, uint8_t f, uint8_t off, uint32_t v)
     outl(0xCFC, v);
 }
 
-static pci_dev_t g_pci[64];
-static int g_npci;
 
 void pci_scan(void)
 {

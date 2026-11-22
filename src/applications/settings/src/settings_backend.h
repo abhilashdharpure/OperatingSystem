@@ -44,6 +44,8 @@ struct WifiInfo
     int count;
 
     std::vector<WifiNetwork> networks;
+    std::vector<std::string> diags;
+
 };
 
 

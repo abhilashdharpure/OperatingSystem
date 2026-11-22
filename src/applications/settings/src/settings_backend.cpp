@@ -297,6 +297,11 @@ public:
                     info.networks.push_back(network);
                 }
             }
+            else if (strncmp(line, "DIAG=", 5) == 0)
+            {
+                info.diags.push_back(line);
+            }
+            
 
             if (!end)
                 break;

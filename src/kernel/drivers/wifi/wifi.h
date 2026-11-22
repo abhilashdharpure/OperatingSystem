@@ -1,20 +1,28 @@
-#ifndef WIFI_H
-#define WIFI_H
+//wifi.h
 
+#pragma once
 #include <stdint.h>
 
 #define WIFI_MAX_NETWORKS 16
 #define WIFI_MAX_SSID_LEN 32
 
-#define WIFI_SECURITY_OPEN 0
-#define WIFI_SECURITY_WEP  1
-#define WIFI_SECURITY_WPA  2
-#define WIFI_SECURITY_WPA2 3
-#define WIFI_SECURITY_WPA3 4
+#define WIFI_MAX_NETWORKS 64
+#define WIFI_SSID_MAX_LEN 32
+
+
+typedef enum
+{
+    WIFI_SECURITY_OPEN = 0,
+    WIFI_SECURITY_WEP,
+    WIFI_SECURITY_WPA,
+    WIFI_SECURITY_WPA2,
+    WIFI_SECURITY_WPA3
+} wifi_security_t;
 
 typedef struct
 {
-    char ssid[WIFI_MAX_SSID_LEN + 1];
+    char ssid[WIFI_SSID_MAX_LEN + 1];
+    uint8_t ssid_len;
 
     uint8_t bssid[6];
 
@@ -22,9 +30,10 @@ typedef struct
 
     uint8_t channel;
 
-    uint8_t security;
+    wifi_security_t security;
 
 } wifi_network_t;
+
 
 typedef struct
 {
@@ -47,5 +56,3 @@ int wifi_get_networks(
     wifi_network_t *networks,
     int max_networks
 );
-
-#endif

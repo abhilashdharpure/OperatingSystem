@@ -23,10 +23,11 @@
 #define KERNEL_PML4_INDEX    256
 #define USER_PML4_START      0
 #define USER_PML4_END        KERNEL_PML4_INDEX
+#define MMIO_PAGE_MASK  0xFFFULL
 
-#define PAGE_PS (1ULL << 7)
 // mask physical address bits in a PTE (bits 12..51)
 #define PTE_ADDR_MASK 0x000ffffffffff000ULL
+
 
 extern uint64_t kernel_pml4_phys;
 extern uint64_t *kernel_pml4_virt;
@@ -334,7 +335,15 @@ int map_page(uint64_t *pml4, uint64_t va, uint64_t pa, uint64_t flags)
     }
 
     uint64_t idx = PT_INDEX(va);
-    pt[idx] = (pa & PTE_ADDR_MASK) | (flags & (PAGE_PRESENT | PAGE_RW | PAGE_USER | PAGE_NX | PAGE_SHARED));
+    // pt[idx] = (pa & PTE_ADDR_MASK) | (flags & (PAGE_PRESENT | PAGE_RW | PAGE_USER | PAGE_NX | PAGE_SHARED));
+    pt[idx] = (pa & PTE_ADDR_MASK) |
+            (flags & (PAGE_PRESENT |
+                        PAGE_RW |
+                        PAGE_USER |
+                        PAGE_NX |
+                        PAGE_SHARED |
+                        PAGE_PWT |
+                        PAGE_PCD));
 
     // if (!(flags & PAGE_USER) && PML4_INDEX(va) == 511 && pml4 == kernel_pml4_virt)
     // {
@@ -429,6 +438,49 @@ int set_page_flags(uint64_t *pml4, uint64_t va, uint64_t flags)
     pt[pt_i] = pte_pa | flags;
 
     __asm__ volatile("invlpg (%0)" :: "r"(va) : "memory");
+    return 0;
+}
+
+int paging_map_mmio(uint64_t *pml4,
+                    uint64_t virt,
+                    uint64_t phys,
+                    uint64_t size,
+                    uint64_t flags)
+{
+    if (!pml4 || size == 0)
+        return -1;
+
+    uint64_t virt_start = virt & ~MMIO_PAGE_MASK;
+    uint64_t phys_start = phys & ~MMIO_PAGE_MASK;
+
+    uint64_t offset = phys & MMIO_PAGE_MASK;
+
+    if (size > UINT64_MAX - offset)
+        return -1;
+
+    uint64_t total = size + offset;
+
+    if (total > UINT64_MAX - MMIO_PAGE_MASK)
+        return -1;
+
+    uint64_t mapped_size =
+        (total + MMIO_PAGE_MASK) & ~MMIO_PAGE_MASK;
+
+    uint64_t map_flags = flags |
+                         PAGE_PRESENT |
+                         PAGE_RW |
+                         PAGE_PCD |
+                         PAGE_PWT;
+
+    for (uint64_t off = 0; off < mapped_size; off += PAGE_SIZE)
+    {
+        uint64_t va = virt_start + off;
+        uint64_t pa = phys_start + off;
+
+        if (map_page(pml4, va, pa, map_flags) != 0)
+            return -1;
+    }
+
     return 0;
 }
 

@@ -43,12 +43,13 @@ component SettingRow inherits Rectangle {
 component InfoList inherits VerticalLayout {
     in property <[InfoLine]> lines;
     spacing: 2px;
+    
     for line in root.lines : Rectangle {
         height: 30px;
         HorizontalLayout {
             padding-left: 4px; padding-right: 4px;
             Text { width: 150px; text: line.key; color: #8ea0b2; font-size: 13px; vertical-alignment: center; }
-            Text { horizontal-stretch: 1; text: line.value; color: white; font-size: 13px; vertical-alignment: center; overflow: elide; }
+            Text { horizontal-stretch: 1; text: line.value; color: white; font-size: 13px; vertical-alignment: center;wrap: word-wrap;  }
         }
     }
 }
