@@ -16,14 +16,8 @@
 
 #define WIFI_PROC_BUFFER_SIZE 8192
 
-#define DIAG_HEX(name, val, digits) do { char hx[17]; fmt_hex(hx, (uint64_t)(val), (digits)); \
-    int w = ksnprintf(buffer + *pos, buffer_size - *pos, "DIAG=" name "=0x%s\n", hx); \
-    if (w > 0) *pos += (size_t)w; } while (0)
-#define DIAG_INT(name, val) do { \
-    int w = ksnprintf(buffer + *pos, buffer_size - *pos, "DIAG=" name "=%d\n", (int)(val)); \
-    if (w > 0) *pos += (size_t)w; } while (0)
-
 static int g_wifi_driver_ready = 0;
+extern int rtl8723de_mac_power_off(void);
 
 wifi_network_t g_wifi_networks[WIFI_NETWORK_CACHE_SIZE];
 
@@ -246,49 +240,57 @@ static int text_read(
     return (int)n;
 }
 
-/*
- * Append one network to proc output.
- */
-static void wifi_append_network(
-    char *buffer,
-    size_t buffer_size,
-    size_t *pos,
-    const wifi_network_t *net)
-{
-    if (*pos >= buffer_size)
-        return;
-
-    int written = ksnprintf(
-        buffer + *pos,
-        buffer_size - *pos,
-        "NETWORK=%s,%02X:%02X:%02X:%02X:%02X:%02X,%d,%d,%d\n",
-        net->ssid,
-        net->bssid[0],
-        net->bssid[1],
-        net->bssid[2],
-        net->bssid[3],
-        net->bssid[4],
-        net->bssid[5],
-        net->signal,
-        net->channel,
-        net->security
-    );
-
-    if (written > 0)
-    {
-        *pos += (size_t)written;
-
-        if (*pos >= buffer_size)
-            *pos = buffer_size - 1;
-    }
-}
-
 static void fmt_hex(char *dst, uint64_t v, int digits)       /* digits 1..16, writes a NUL after them */
 {
     static const char h[] = "0123456789ABCDEF";
     for (int i = digits - 1; i >= 0; i--) { dst[i] = h[v & 15]; v >>= 4; }
     dst[digits] = 0;
 }
+
+static void fmt_mac(char *dst, const uint8_t *b)              /* "AA:BB:CC:DD:EE:FF", 18 bytes */
+{
+    for (int i = 0; i < 6; i++) { fmt_hex(dst + i * 3, b[i], 2); dst[i * 3 + 2] = (i < 5) ? ':' : 0; }
+}
+
+static void wifi_append_network(char *buffer, size_t buffer_size, size_t *pos, const wifi_network_t *net)
+{
+    if (*pos >= buffer_size) return;
+    char mac[18]; fmt_mac(mac, net->bssid);
+    int w = ksnprintf(buffer + *pos, buffer_size - *pos, "NETWORK=%s,%s,%d,%d,%d\n",
+                      net->ssid, mac, (int)net->signal, (int)net->channel, (int)net->security);
+    if (w > 0) { *pos += (size_t)w; if (*pos >= buffer_size) *pos = buffer_size - 1; }
+}
+
+static int wifi_read(struct file *f, void *buf, size_t size)
+{
+    char t[2048];
+    size_t pos = 0;
+    memset(t, 0, sizeof t);
+
+    int count = wifi_get_network_count();
+    if (count < 0) count = 0;
+    pos += ksnprintf(t + pos, sizeof(t) - pos, "STATUS=%s\nCOUNT=%d\n",
+                     wifi_is_ready() ? "READY" : "NOT_READY", count);
+
+    rtl8723de_diag_t dg;
+    memset(&dg, 0, sizeof dg);
+    if (rtl8723de_get_diagnostics(&dg) == 0 && dg.pci_found) {
+        const char *hw = (dg.fw_rc == 0 && dg.stage == 5) ? "Firmware running"
+                       : (dg.stage == 5)                  ? "Powered, no firmware"
+                                                          : "Detected";
+        char mac[18]; fmt_mac(mac, dg.mac);
+        pos += ksnprintf(t + pos, sizeof(t) - pos,
+                         "ADAPTER=Realtek RTL8723DE\nHW_STATE=%s\nHW_MAC=%s\nSCAN=unsupported\n", hw, mac);
+    }
+
+    for (int i = 0; i < count && pos < sizeof(t) - 80; i++) {
+        wifi_network_t net;
+        memset(&net, 0, sizeof net);
+        if (wifi_get_network(i, &net) == 0) wifi_append_network(t, sizeof t, &pos, &net);
+    }
+    return text_read(f, buf, size, t, pos);
+}
+
 
 static void diag_put(char *buf, size_t size, size_t *pos, const char *name, const char *value)
 {
@@ -396,7 +398,30 @@ static void wifi_append_diagnostics(char *buffer, size_t buffer_size, size_t *po
     diag_int(buffer, buffer_size, pos, "FW_DL_READY",   diag.fw_dl_ready);
     diag_hex(buffer, buffer_size, pos, "MCUFW_BEFORE",  diag.fw_ctrl_before, 8);
     diag_hex(buffer, buffer_size, pos, "MCUFW_AFTER",   diag.fw_ctrl_after, 8);
+
+    diag_int(buffer, buffer_size, pos, "EFUSE_RC",         diag.efuse_rc);
+    diag_hex(buffer, buffer_size, pos, "EFUSE_RTL_ID",     diag.efuse_rtl_id, 4);
+    diag_hex(buffer, buffer_size, pos, "EFUSE_VENDOR_ID",  diag.efuse_vid, 4);
+    diag_hex(buffer, buffer_size, pos, "EFUSE_DEVICE_ID",  diag.efuse_did, 4);
+    diag_int(buffer, buffer_size, pos, "EFUSE_BYTES_USED", diag.efuse_used);
+    char mac[18];
+    for (int i = 0; i < 6; i++) { fmt_hex(mac + i * 3, diag.mac[i], 2); mac[i * 3 + 2] = (i < 5) ? ':' : 0; }
+    diag_put(buffer, buffer_size, pos, "MAC_ADDRESS", mac);
+
+    diag_hex(buffer, buffer_size, pos, "XTAL_CAP",      diag.xtal_cap, 2);
+    diag_hex(buffer, buffer_size, pos, "THERMAL_METER", diag.thermal_meter, 2);
+    diag_hex(buffer, buffer_size, pos, "EFUSE_AFE",     diag.efuse_afe, 2);
 }
+static int wifi_diag_read(struct file *f, void *buf, size_t size)
+{
+    char t[6144];
+    size_t pos = 0;
+    memset(t, 0, sizeof t);
+    wifi_append_diagnostics(t, sizeof t, &pos);
+    return text_read(f, buf, size, t, pos);
+}
+
+static struct file_operations wifi_diag_fops = { .read = wifi_diag_read };
 
 // /*
 //  * Append RTL8723DE diagnostics.
@@ -473,77 +498,89 @@ static void wifi_append_diagnostics(char *buffer, size_t buffer_size, size_t *po
 //     }
 // }
 
-/*
- * /proc/net/wifi read operation.
- */
-static int wifi_read(
-    struct file *f,
-    void *buf,
-    size_t size)
-{
-    char t[WIFI_PROC_BUFFER_SIZE];
+// /*
+//  * /proc/net/wifi read operation.
+//  */
+// static int wifi_read(
+//     struct file *f,
+//     void *buf,
+//     size_t size)
+// {
+//     char t[WIFI_PROC_BUFFER_SIZE];
 
-    size_t pos = 0;
+//     size_t pos = 0;
 
-    log_info("WIFI", "memset 6 called...");
+//     log_info("WIFI", "memset 6 called...");
 
-    memset(t, 0, sizeof(t));
+//     memset(t, 0, sizeof(t));
 
-    int count = wifi_get_network_count();
+//     int count = wifi_get_network_count();
 
-    if (count < 0)
-        count = 0;
+//     if (count < 0)
+//         count = 0;
 
-    pos += ksnprintf(
-        t + pos,
-        sizeof(t) - pos,
-        "STATUS=%s\nCOUNT=%d\n",
-        wifi_is_ready() ? "READY" : "NOT_READY",
-        count
-    );
+//     pos += ksnprintf(
+//         t + pos,
+//         sizeof(t) - pos,
+//         "STATUS=%s\nCOUNT=%d\n",
+//         wifi_is_ready() ? "READY" : "NOT_READY",
+//         count
+//     );
 
-    /*
-     * Print cached networks.
-     */
-    for (int i = 0; i < count; i++)
-    {
-        wifi_network_t net;
+//     rtl8723de_diag_t dg;
+//     memset(&dg, 0, sizeof dg);
+//     if (rtl8723de_get_diagnostics(&dg) == 0 && dg.pci_found) {
+//         const char *hw = (dg.fw_rc == 0 && dg.stage == 5) ? "firmware running"
+//                        : (dg.stage == 5)                  ? "powered, no firmware"
+//                                                           : "detected";
+//         char mac[18];
+//         for (int i = 0; i < 6; i++) { fmt_hex(mac + i * 3, dg.mac[i], 2); mac[i * 3 + 2] = (i < 5) ? ':' : 0; }
+//         pos += ksnprintf(t + pos, sizeof(t) - pos,
+//                          "NETWORK=ADAPTER=Realtek RTL8723DE\nNETWORK=HW_STATE=%s\nNETWORK=HW_MAC=%s\n", hw, mac);
+//     }
 
-        log_info("WIFI", "memset 7 called...");
+//     /*
+//      * Print cached networks.
+//      */
+//     for (int i = 0; i < count; i++)
+//     {
+//         wifi_network_t net;
 
-        memset(&net, 0, sizeof(net));
+//         log_info("WIFI", "memset 7 called...");
 
-        if (wifi_get_network(i, &net) != 0)
-            continue;
+//         memset(&net, 0, sizeof(net));
 
-        wifi_append_network(
-            t,
-            sizeof(t),
-            &pos,
-            &net
-        );
+//         if (wifi_get_network(i, &net) != 0)
+//             continue;
 
-        if (pos >= sizeof(t) - 1)
-            break;
-    }
+//         wifi_append_network(
+//             t,
+//             sizeof(t),
+//             &pos,
+//             &net
+//         );
 
-    /*
-     * Append hardware diagnostics.
-     */
-    wifi_append_diagnostics(
-        t,
-        sizeof(t),
-        &pos
-    );
+//         if (pos >= sizeof(t) - 1)
+//             break;
+//     }
 
-    return text_read(
-        f,
-        buf,
-        size,
-        t,
-        pos
-    );
-}
+//     /*
+//      * Append hardware diagnostics.
+//      */
+//     wifi_append_diagnostics(
+//         t,
+//         sizeof(t),
+//         &pos
+//     );
+
+//     return text_read(
+//         f,
+//         buf,
+//         size,
+//         t,
+//         pos
+//     );
+// }
 
 /*
  * Proc file operations.
@@ -552,6 +589,15 @@ static struct file_operations wifi_fops =
 {
     .read = wifi_read
 };
+
+static int wifi_ctl_write(struct file *f, const void *buf, size_t size)
+{
+    const char *s = buf;
+    if (size >= 3 && s[0] == 'o' && s[1] == 'f' && s[2] == 'f')
+        log_info("WIFI", "wifi_ctl: off -> %d", rtl8723de_mac_power_off());
+    return (int)size;
+}
+static struct file_operations wifi_ctl_fops = { .write = wifi_ctl_write };
 
 /*
  * Initialize Wi-Fi proc interface.
@@ -565,13 +611,13 @@ int wifi_proc_init(void)
 
     g_wifi_driver_ready = 0;
 
-    VFS_RegisterDevice(
-        "/proc/net/wifi",
-        &wifi_fops,
-        NULL
-    );
-
+    VFS_RegisterDevice("/proc/net/wifi", &wifi_fops, NULL);
     log_info("WIFI", "Registered /proc/net/wifi...");
+
+    VFS_RegisterDevice("/proc/net/wifi_diag", &wifi_diag_fops, NULL);
+    
+    VFS_RegisterDevice("/proc/net/wifi_ctl", &wifi_ctl_fops, NULL);
+    log_info("WIFI", "Registered /proc/net/wifi_ctl...");
 
     /*
      * Initial discovery.
@@ -580,3 +626,4 @@ int wifi_proc_init(void)
 
     return 0;
 }
+

@@ -363,9 +363,7 @@ void rtl8723de_disable_aspm(void)
     uint8_t cap = pci_find_cap(d, 0x10);                       /* PCI Express capability */
     if (!cap) return;
     uint32_t lc = pci_read32(d->bus, d->dev, d->fn, cap + 0x10);
-    uint16_t ctl = (uint16_t)lc & (uint16_t)~0x0103;           /* ASPM L0s/L1 off (bits 1:0), Clock PM off (bit 8) */
-    pci_write32(d->bus, d->dev, d->fn, cap + 0x10, ctl);       /* upper half 0: the link-status RW1C bits are left alone */
-    log_info("RTL8723DE", "link control %x -> %x", lc & 0xFFFF, ctl);
+    pci_write32(d->bus, d->dev, d->fn, cap + 0x10, (uint16_t)lc & (uint16_t)~0x0103);   /* ASPM and clock PM off */
 }
 
 int rtl8723de_init(void)
@@ -467,11 +465,21 @@ int rtl8723de_init(void)
 
     int pw = -9;
     if      (cmdline_has("wifi_poweron=2")) pw = rtl8723de_mac_power_on(1);
+    else if (cmdline_has("wifi_poweron=3"))
+    {
+        rtl8723de_disable_aspm();
+        msleep(20);
+        pw = rtl8723de_mac_power_on(0);
+    }
     else if (cmdline_has("wifi_poweron=1")) pw = rtl8723de_mac_power_on(0);
+
     else log_info("RTL8723DE", "power-on skipped: boot the 'Wi-Fi power-on test' entry");
+
+    
     if (pw == 0)
     {
-        rtl8723de_fw_download();
+        rtl8723de_efuse_read();
+        rtl8723de_fw_download(); 
     }
 
 

@@ -9,6 +9,7 @@
 #include <sys/utsname.h>
 #include <unistd.h>
 #include "luma_settings_client.h"
+#include <sstream>
 
 using KV = std::map<std::string, std::string>;
 
@@ -32,6 +33,18 @@ static KV read_kv(const char* path)            // "key=value\n" text files expos
         if (eq != std::string::npos) m[l.substr(0, eq)] = l.substr(eq + 1);
     }
     return m;
+}
+
+static std::string read_all(const char* path)
+{
+    std::string s;
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return s;
+    char b[1024];
+    ssize_t n;
+    while ((n = read(fd, b, sizeof b)) > 0 && s.size() < 64 * 1024) s.append(b, (size_t)n);
+    close(fd);
+    return s;
 }
 
 static int geti(const KV& m, const char* k, int def = 0)
@@ -237,79 +250,41 @@ public:
         return true;
     }
 
-    bool read_wifi(WifiInfo& info)
+    bool read_wifi(WifiInfo& info) override
     {
         info = {};
+        std::string text = read_all("/proc/net/wifi");
+        if (text.empty()) return false;
 
-        int fd = open("/proc/net/wifi", O_RDONLY);
-
-        if (fd < 0)
-        {
-            std::cout<<"read_wifi open FD is invalid"<<std::endl;
-            return false;
+        std::istringstream iss(text);
+        std::string line;
+        while (std::getline(iss, line)) {
+            auto eq = line.find('=');
+            if (eq == std::string::npos) continue;
+            std::string k = line.substr(0, eq), v = line.substr(eq + 1);
+            if      (k == "STATUS")   info.ready = (v == "READY");
+            else if (k == "COUNT")    info.count = std::atoi(v.c_str());
+            else if (k == "ADAPTER")  info.adapter = v;
+            else if (k == "HW_STATE") info.state = v;
+            else if (k == "HW_MAC")   info.mac = v;
+            else if (k == "SCAN")     info.scan = v;
+            else if (k == "NETWORK") { WifiNetwork n; if (ParseWifiNetwork(v, n)) info.networks.push_back(n); }
         }
-
-        char buf[4096];
-
-        int n = read(fd, buf, sizeof(buf) - 1);
-
-        close(fd);
-
-        if (n <= 0)
-        {
-            std::cout<<"read_wifi read FD is invalid"<<std::endl;
-
-            return false;
-        }
-
-        buf[n] = '\0';
-        info.networks.clear();
-
-        char* line = buf;
-        std::cout<<"read_wifi read line : "<<line<<std::endl;
-
-        while (*line)
-        {
-            char* end = strchr(line, '\n');
-
-            if (end)
-                *end = '\0';
-
-            if (strncmp(line, "STATUS=", 7) == 0)
-            {
-                info.ready =
-                    strcmp(line + 7, "READY") == 0;
-            }
-            else if (strncmp(line, "COUNT=", 6) == 0)
-            {
-                info.count = atoi(line + 6);
-
-                if (info.count > 32)
-                    info.count = 32;
-            }
-            else if (strncmp(line, "NETWORK=", 8) == 0)
-            {
-                WifiNetwork network;   
-                if (ParseWifiNetwork(
-                        std::string(line + 8),
-                        network))
-                {
-                    info.networks.push_back(network);
-                }
-            }
-            else if (strncmp(line, "DIAG=", 5) == 0)
-            {
-                info.diags.push_back(line);
-            }
-            
-
-            if (!end)
-                break;
-
-            line = end + 1;
-        }
-
         return true;
+    }
+
+    bool read_wifi_diag(std::vector<InfoRow>& rows) override
+    {
+        std::istringstream iss(read_all("/proc/net/wifi_diag"));
+        std::string line;
+        while (std::getline(iss, line)) {
+            if (line.compare(0, 5, "DIAG=") != 0) continue;
+            std::string body = line.substr(5);
+            auto eq = body.find('=');
+            if (eq == std::string::npos) rows.push_back({"Diag", body});
+            else                         rows.push_back({body.substr(0, eq), body.substr(eq + 1)});
+        }
+        return !rows.empty();
     }
 
 

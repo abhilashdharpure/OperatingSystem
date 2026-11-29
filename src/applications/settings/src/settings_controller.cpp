@@ -6,6 +6,8 @@
 #include "luma_settings_client.h"
 #include <cstdlib>
 
+// #define DSETTINGS_NO_WIFI_DIAG
+
 static slint::SharedString S(const std::string& s) { return slint::SharedString(s); }
 
 std::shared_ptr<slint::Model<InfoLine>> SettingsController::to_model(const std::vector<InfoRow>& rows)
@@ -120,21 +122,42 @@ void SettingsController::refresh_network()
 
 void SettingsController::refresh_wifi()
 {
+    WifiInfo w;
+    bool ok = be_.read_wifi(w);
+    std::sort(w.networks.begin(), w.networks.end(),
+              [](const WifiNetwork& a, const WifiNetwork& b) { return a.rssi > b.rssi; });   // strongest first
+
+    std::string status;
+    if (!ok || w.adapter.empty())     status = "No Wi-Fi adapter";
+    else if (w.scan == "unsupported") status = w.adapter + ": " + w.state + ". Scanning is not available yet.";
+    else if (!w.networks.empty())     status = std::to_string(w.networks.size()) + " networks found";
+    else                              status = w.adapter + ": " + w.state;
+
+    std::vector<InfoRow> rows;
+    if (!w.adapter.empty()) {
+        rows.push_back({"Adapter", w.adapter});
+        rows.push_back({"State", w.state});
+        rows.push_back({"Hardware address", w.mac});
+    }
+    static const char* const sec[] = { "Open", "WEP", "WPA", "WPA2", "WPA3" };
+    for (const auto& n : w.networks) {
+        char d[96];
+        int s = (n.security >= 0 && n.security <= 4) ? n.security : 0;
+        std::snprintf(d, sizeof d, "%d dBm, channel %d, %s", n.rssi, n.channel, sec[s]);
+        rows.push_back({n.ssid[0] ? n.ssid : "(hidden network)", d});
+    }
+
+#ifndef SETTINGS_NO_WIFI_DIAG
+    std::vector<InfoRow> diag;
+    if (be_.read_wifi_diag(diag)) {
+        rows.push_back({"--- Diagnostics ---", ""});
+        for (auto& r : diag) rows.push_back(r);
+    }
+#endif
+
     with_state([&](auto& s) {
-        s.set_wifi_status("No Wi-Fi adapter");
-
-        std::vector<InfoRow> wifiList;
-        WifiInfo wifiInfo;
-        be_.read_wifi(wifiInfo);
-
-        for (const auto& entry : wifiInfo.diags)
-        {
-            std::string body = entry.substr(5);                    // drop "DIAG="
-            size_t eq = body.find('=');
-            if (eq == std::string::npos) { wifiList.push_back(InfoRow("Diag", body)); continue; }
-            wifiList.push_back(InfoRow(body.substr(0, eq), body.substr(eq + 1)));
-        }
-        s.set_wifi_info(to_model(wifiList));
+        s.set_wifi_status(S(status));
+        s.set_wifi_info(to_model(rows));
     });
 }
 

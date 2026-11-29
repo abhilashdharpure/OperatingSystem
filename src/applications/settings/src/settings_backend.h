@@ -42,10 +42,9 @@ struct WifiInfo
 {
     bool ready;
     int count;
-
+    std::string adapter, state, mac, scan;     // "unsupported" until the driver can scan
     std::vector<WifiNetwork> networks;
-    std::vector<std::string> diags;
-
+    std::vector<std::string> diags;            // unused now: see read_wifi_diag
 };
 
 
@@ -58,6 +57,7 @@ public:
     virtual std::vector<InfoRow> read_about() = 0;
     virtual bool read_network(NetworkInfo&) = 0;
     virtual bool read_wifi(WifiInfo& info) = 0;
+    virtual bool read_wifi_diag(std::vector<InfoRow>& rows) = 0;
 
     virtual void apply(const std::string& key, const std::string& value) = 0;
 };

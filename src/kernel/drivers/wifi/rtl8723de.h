@@ -67,3 +67,4 @@ int rtl8723de_mac_power_on(int skip_ldo);
 void rtl8723de_read_link(uint32_t *out);
 void rtl8723de_disable_aspm(void);
 int rtl8723de_fw_download(void);
+int rtl8723de_efuse_read(void);

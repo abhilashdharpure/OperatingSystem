@@ -88,6 +88,10 @@ typedef struct
     uint32_t fw_len, fw_hdr_sig, fw_ver;
     uint8_t  fw_pages, fw_dl_ready;
     uint32_t fw_ctrl_before, fw_ctrl_after;
+    int      efuse_rc;                                      /* 0 ok, -1 read timeout, -2 inconsistent map */
+    uint16_t efuse_rtl_id, efuse_vid, efuse_did, efuse_used;
+    uint8_t  mac[6];
+    uint8_t xtal_cap, thermal_meter, efuse_afe;
 } rtl8723de_diag_t;
 
 int rtl8723de_get_diagnostics(rtl8723de_diag_t *out);

@@ -138,6 +138,12 @@ int rtl8723de_mac_power_on(int skip_ldo)
     d->cr_pre = rtl_r8(REG_CR);
     d->reg04[0] = rtl_r32(REG_SYS_PW_CTRL);
 
+    if ((d->reg04[0] >> 8) & 1) {                          /* ONMAC trigger already pending: the chip is stuck */
+        d->pwr_rc = -5;
+        log_error("RTL8723DE", "power state machine stuck (reg04=%x): power-cycle the laptop", d->reg04[0]);
+        return -5;
+    }
+
     int rc = 0;
     if (d->cr_pre != 0xEA) {
         d->stage = 2;
@@ -183,4 +189,14 @@ int rtl8723de_mac_power_on(int skip_ldo)
              d->cr_pre, d->cr_off, d->cr_on, d->cr_final, d->exec_on, d->skip_on);
 
     return 0;
+}
+int rtl8723de_mac_power_off(void)
+{
+    if (rtl_r8(REG_CR) == 0xEA) return 0;                         /* already off */
+    uint8_t cut_mask = (uint8_t)(1u << (((rtl_r32(REG_SYS_CFG1) >> 12) & 0xF) + 1));
+    rtl_w8(REG_RSV_CTRL, 0);                                      /* unlock first, as the on path does */
+    uint16_t ex, sk;
+    int rc = pwr_run_flow(rtl8723d_pwr_off_flow(), cut_mask, &ex, &sk);
+    log_info("RTL8723DE", "power off: rc=%d exec=%u cr=%x", rc, ex, rtl_r8(REG_CR));
+    return rc;
 }
