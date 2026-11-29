@@ -56,3 +56,14 @@ void pci_debug_root(void);
 // void rtl8723de_pci_debug(void);
 int rtl8723de_init(void);
 int rtl8723de_scan(void);
+
+int rtl8723de_connect(const char *ssid, const char *password);
+int rtl8723de_disconnect(void);
+int rtl8723de_get_networks(
+    wifi_network_t *networks,
+    int max_networks);
+int rtl8723de_get_state(void);
+int rtl8723de_mac_power_on(int skip_ldo);
+void rtl8723de_read_link(uint32_t *out);
+void rtl8723de_disable_aspm(void);
+int rtl8723de_fw_download(void);

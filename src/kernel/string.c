@@ -3,41 +3,54 @@
 #include <stddef.h>
 #include "kmalloc.h"
 #include <stdio.h>
+#include <debug.h>
 
-void* memcpy(void* dst, const void* src, uint16_t num)
+
+void *memcpy(void *dst, const void *src, size_t num)
 {
-    uint8_t* u8Dst = (uint8_t *)dst;
-    const uint8_t* u8Src = (const uint8_t *)src;
+    uint8_t *d = (uint8_t *)dst;
+    const uint8_t *s = (const uint8_t *)src;
 
-    for (uint16_t i = 0; i < num; i++)
-        u8Dst[i] = u8Src[i];
+    for (size_t i = 0; i < num; i++)
+        d[i] = s[i];
 
     return dst;
 }
-
-void * memset(void * ptr, int value, uint16_t num)
+void *memset(void *ptr, int value, size_t num)
 {
-    uint8_t* u8Ptr = (uint8_t *)ptr;
+    if (!ptr)
+    {
+        log_error(
+            "MEMSET",
+            "NULL pointer memset size=%llu",
+            (unsigned long long)num);
 
-    for (uint16_t i = 0; i < num; i++)
-        u8Ptr[i] = (uint8_t)value;
+        return ptr;
+    }
+
+    uint8_t *p = (uint8_t *)ptr;
+
+    for (size_t i = 0; i < num; i++)
+    {
+        p[i] = (uint8_t)value;
+    }
 
     return ptr;
 }
 
-int memcmp(const void* ptr1, const void* ptr2, uint16_t num)
+int memcmp(const void *ptr1, const void *ptr2, size_t num)
 {
-    const uint8_t* u8Ptr1 = (const uint8_t *)ptr1;
-    const uint8_t* u8Ptr2 = (const uint8_t *)ptr2;
+    const uint8_t *a = (const uint8_t *)ptr1;
+    const uint8_t *b = (const uint8_t *)ptr2;
 
-    for (uint16_t i = 0; i < num; i++)
-        if (u8Ptr1[i] != u8Ptr2[i])
-            return 1;
+    for (size_t i = 0; i < num; i++)
+    {
+        if (a[i] != b[i])
+            return (int)a[i] - (int)b[i];
+    }
 
     return 0;
 }
-
-
 const char* strchr(const char* str, char chr)
 {
     if (str == NULL)

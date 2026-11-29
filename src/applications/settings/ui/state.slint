@@ -5,6 +5,7 @@ export global SettingsState {
 
     in property <[InfoLine]> display-info;
     in property <[InfoLine]> network-info;
+    in property <[InfoLine]> wifi-info;
     in property <[InfoLine]> power-info;
     in property <[InfoLine]> about-info;
 
@@ -13,6 +14,8 @@ export global SettingsState {
 
     in-out property <bool> wifi-on: true;
     in property <string> network-status: "No network adapter";
+
+    in property <string> wifi-status: "No wif-fi adapter";
 
     in property <bool> battery-present: false;
     in property <int> battery-percent: 0;

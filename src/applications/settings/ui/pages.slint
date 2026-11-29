@@ -1,6 +1,7 @@
 import { ToggleSwitch, PanelSlider } from "widgets.slint";
 import { SettingsState, InfoLine } from "state.slint";
 import { Theme } from "theme.slint";
+import { ScrollView } from "std-widgets.slint";
 
 component PageHeader inherits Text { color: white; font-size: 20px; }
 
@@ -39,17 +40,27 @@ component SettingRow inherits Rectangle {
         }
     }
 }
+component InfoList inherits Rectangle {
+    width: 600px;
+    height: 500px;
 
-component InfoList inherits VerticalLayout {
     in property <[InfoLine]> lines;
-    spacing: 2px;
-    
-    for line in root.lines : Rectangle {
-        height: 30px;
-        HorizontalLayout {
-            padding-left: 4px; padding-right: 4px;
-            Text { width: 150px; text: line.key; color: #8ea0b2; font-size: 13px; vertical-alignment: center; }
-            Text { horizontal-stretch: 1; text: line.value; color: white; font-size: 13px; vertical-alignment: center;wrap: word-wrap;  }
+
+    ScrollView {
+        width: parent.width;
+        height: parent.height;
+
+        VerticalLayout {
+            spacing: 2px;
+
+            for line in root.lines : Rectangle {
+                height: 30px;
+                HorizontalLayout {
+                    padding-left: 4px; padding-right: 4px;
+                    Text { width: 200px; text: line.key; color: #8ea0b2; font-size: 13px; vertical-alignment: center; }
+                    Text { horizontal-stretch: 1; text: line.value; color: white; font-size: 13px; vertical-alignment: center;wrap: word-wrap;  }
+                }
+            }
         }
     }
 }
@@ -135,7 +146,7 @@ export component NetworkPage inherits VerticalLayout {
     spacing: 4px; alignment: start;
     PageHeader { text: "Network"; }
     SettingRow {
-        label: "Wi-Fi";
+        label: "Internet";
         hint: SettingsState.network-status;
         ToggleSwitch {
             checked: SettingsState.wifi-on;
@@ -144,6 +155,21 @@ export component NetworkPage inherits VerticalLayout {
     }
     InfoList { lines: SettingsState.network-info; }
 }
+
+export component WifiPage inherits VerticalLayout {
+    spacing: 4px; alignment: start;
+    PageHeader { text: "Wi-Fi"; }
+    SettingRow {
+        label: "Wi-Fi";
+        hint: SettingsState.wifi-status;
+        ToggleSwitch {
+            checked: SettingsState.wifi-on;
+            toggled(v) => { SettingsState.wifi-on = v; SettingsState.setting-changed("wifi.enable", v ? "1" : "0"); }
+        }
+    }
+    InfoList { lines: SettingsState.wifi-info; }
+}
+
 
 export component PowerPage inherits VerticalLayout {
     spacing: 10px; alignment: start;

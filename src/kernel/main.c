@@ -38,6 +38,7 @@
 #include "hal/fat32.h"
 
 #include "boot_paging.h"
+#include "drivers/wifi/rtl8723de.h"
 // #include "arch/x86_64/paging_bootstrap.h"
 
 #define MSR_PAT  0x277
@@ -58,10 +59,13 @@ BootParams   g_bootParams;
 static VbeModeInfo  g_fbInfo;
 // fb_device_t fb_dev;
 
+
 extern uint64_t pml4_table[];      // defined in paging_tables.asm
 extern uint64_t *kernel_pml4_virt; // defined in paging_bootstrap.c
 extern uint64_t  kernel_pml4_phys; // defined in paging_bootstrap.c
 
+__attribute__((section(".boot64_stub_data"))) static char cmdline_low[128];
+char g_cmdline[128];
 
 // Data-only section
 __attribute__((section(".boot64_stub_data")))
@@ -352,6 +356,11 @@ void kernel_high_entry(BootParams* params)
     g_bootParams.RootImageBase = root_img_low[0];
     g_bootParams.RootImageSize = root_img_low[1];
 
+    for (int i = 0; i < 128; i++)
+    {
+        g_cmdline[i] = cmdline_low[i];
+    }
+
 
     uint64_t cr0, cr4;
     __asm__ volatile("mov %%cr0,%0" : "=r"(cr0));
@@ -399,9 +408,11 @@ void kernel_main_entry(void* multiboot_info)
     test_serial_putc_asm('C');
 
     parse_multiboot2_framebuffer(mbi, &fb_low);
-    test_serial_putc_asm('D');
 
     parse_multiboot2_module(mbi, root_img_low);
+    test_serial_putc_asm('D');
+
+    parse_multiboot2_cmdline(mbi);
     test_serial_putc_asm('E');
 
     if (root_img_low[1])
@@ -433,6 +444,27 @@ void kernel_main_entry(void* multiboot_info)
 
     kernel_high_entry(&bootparams_low);
     for (;;) __asm__ volatile("hlt");
+}
+
+
+
+__attribute__((section(".boot64_stub")))
+void parse_multiboot2_cmdline(multiboot2_info_t* mbi)
+{
+    uint8_t* p = mbi->tags;
+    uintptr_t end = (uintptr_t)mbi + mbi->total_size;
+    while ((uintptr_t)p < end) {
+        multiboot2_tag_header_t* t = (multiboot2_tag_header_t*)p;
+        if (t->type == 0) return;
+        if (t->type == 1) {                                    /* boot command line */
+            const char* s = (const char*)t + 8;
+            int i = 0;
+            while (s[i] && i < 127) { cmdline_low[i] = s[i]; i++; }
+            cmdline_low[i] = 0;
+            return;
+        }
+        p += (t->size + 7) & ~7;
+    }
 }
 
 void start(BootParams* bootParams, VbeModeInfo* fb_info)
@@ -543,6 +575,8 @@ end:
     // Enable Interrupts
     __asm__ volatile("sti");
     log_info("HAL", "Interrupts enabled");
+
+    rtl8723de_init();
     xhci_init();
 
     drm_fb_speed_test();

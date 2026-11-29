@@ -5,8 +5,6 @@
 
 #define WIFI_MAX_NETWORKS 16
 #define WIFI_MAX_SSID_LEN 32
-
-#define WIFI_MAX_NETWORKS 64
 #define WIFI_SSID_MAX_LEN 32
 
 
@@ -56,3 +54,7 @@ int wifi_get_networks(
     wifi_network_t *networks,
     int max_networks
 );
+int wifi_refresh_networks(void);
+int wifi_get_network_count(void);
+int wifi_get_network(int index, wifi_network_t *out);
+int wifi_is_ready(void);

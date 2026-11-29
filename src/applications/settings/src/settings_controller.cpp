@@ -26,12 +26,17 @@ SettingsController::SettingsController(slint::ComponentHandle<SettingsWindow> ui
         switch (p) {
             case 0: refresh_display(); break;
             case 3: refresh_network(); break;
-            case 4: refresh_battery(); break;
+            case 4: refresh_wifi(); break;
+            case 5: refresh_battery(); break;
             case 6: refresh_about();   break;
         }
     });
 
-    refresh_display(); refresh_network(); refresh_battery(); refresh_about();
+    refresh_display();
+    refresh_network();
+    refresh_wifi();
+    refresh_battery();
+    refresh_about();
     timer_.start(slint::TimerMode::Repeated, std::chrono::seconds(5), [this] { refresh_battery(); });
 
     auto& sc = SettingsClient::get();
@@ -103,36 +108,33 @@ void SettingsController::refresh_network()
         NetworkInfo info;
         be_.read_network(info);
 
-
         std::vector<InfoRow> networkList;
         networkList.push_back(InfoRow("IP Address", info.ip_address));
         networkList.push_back(InfoRow("MAC Address", info.mac_address));
         networkList.push_back(InfoRow("Interface Name", info.interface_name));
         networkList.push_back(InfoRow("Gateway", info.gateway));
 
+        s.set_network_info(to_model(networkList));
+    });
+}
+
+void SettingsController::refresh_wifi()
+{
+    with_state([&](auto& s) {
+        s.set_wifi_status("No Wi-Fi adapter");
+
+        std::vector<InfoRow> wifiList;
         WifiInfo wifiInfo;
         be_.read_wifi(wifiInfo);
 
-        for(auto entry: wifiInfo.networks)
+        for (const auto& entry : wifiInfo.diags)
         {
-            std::cout<<"wifiInfo.networks entry: "<<entry.ssid<<std::endl;
-
-            std::string details = "SSID:";
-            details.append(entry.bssid).append(", RSSI: ").append(std::to_string(entry.rssi));
-            details.append(", channel: ").append(std::to_string(entry.channel));
-            details.append(", security: ").append(std::to_string(entry.security));
-
-            networkList.push_back(InfoRow(entry.ssid, details));
+            std::string body = entry.substr(5);                    // drop "DIAG="
+            size_t eq = body.find('=');
+            if (eq == std::string::npos) { wifiList.push_back(InfoRow("Diag", body)); continue; }
+            wifiList.push_back(InfoRow(body.substr(0, eq), body.substr(eq + 1)));
         }
-
-
-        for(auto entry: wifiInfo.diags)
-        {
-            std::cout<<"wifiInfo.diags entry: "<<entry<<std::endl;
-
-            networkList.push_back(InfoRow("Diag Logs", entry));
-        }
-        s.set_network_info(to_model(networkList));
+        s.set_wifi_info(to_model(wifiList));
     });
 }
 
@@ -152,6 +154,7 @@ void SettingsController::apply_remote(const std::string& k, const std::string& v
     else if (k == "sound.volume")         s.set_volume(n);
     else if (k == "sound.muted")          s.set_muted(n != 0);
     else if (k == "network.wifi")         s.set_wifi_on(n != 0);
+    else if (k == "wifi.enable")         s.set_wifi_on(n != 0);
     else if (k == "display.mode") 
     {
         //VectorModel<SharedString>

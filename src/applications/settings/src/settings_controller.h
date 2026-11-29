@@ -11,6 +11,7 @@ private:
     void refresh_display();
     void refresh_battery();
     void refresh_network();
+    void refresh_wifi();
     void refresh_about();
     void apply_remote(const std::string&, const std::string&);
     static std::shared_ptr<slint::Model<InfoLine>> to_model(const std::vector<InfoRow>& rows);

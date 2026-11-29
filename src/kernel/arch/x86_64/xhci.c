@@ -72,13 +72,13 @@ static void tsc_calibrate(void)                    /* needs the timer interrupt:
     log_info("XHCI", "TSC about %llu MHz", (unsigned long long)tsc_per_us);
 }
 
-static void udelay(uint32_t us)
+void udelay(uint32_t us)
 {
     if (!tsc_per_us) { for (volatile uint32_t i = 0; i < us * 20; i++) __asm__ volatile("pause"); return; }
     uint64_t end = __builtin_ia32_rdtsc() + (uint64_t)us * tsc_per_us;
     while (__builtin_ia32_rdtsc() < end) __asm__ volatile("pause");
 }
-static void msleep(uint32_t ms) { udelay(ms * 1000u); }
+void msleep(uint32_t ms) { udelay(ms * 1000u); }
 
 static int wait_for(volatile uint8_t *b, uint32_t o, uint32_t mask, uint32_t val, int ms)
 {

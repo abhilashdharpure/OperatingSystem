@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "paging.h"
+#include "arch/x86_64/xhci.h"
 
 #define RTL_VENDOR_ID 0x10EC
 #define RTL_DEVICE_ID 0xD723
@@ -14,6 +15,28 @@
 static rtl8723de_device_t g_rtl8723de;
 
 static rtl8723de_diag_t g_rtl8723de_diag;
+
+#define RTL8723DE_MAX_NETWORKS 64
+
+/*
+ * RTL8723DE scan-result cache.
+ *
+ * This cache will eventually be populated by the
+ * beacon/probe-response frame parser.
+ */
+static wifi_network_t g_rtl8723de_networks[RTL8723DE_MAX_NETWORKS];
+
+static int g_rtl8723de_network_count = 0;
+
+/*
+ * Connection state maintained by the driver API.
+ *
+ * This does not mean an actual Wi-Fi connection
+ * has been established.
+ */
+static int g_rtl8723de_connected = 0;
+
+static char g_rtl8723de_connected_ssid[64] = {0};
 
 extern uint64_t *kernel_pml4_virt;
 extern pci_dev_t g_pci[64];
@@ -24,6 +47,13 @@ extern int g_npci;
 
 #define RTL8723DE_MMIO_SIZE  (64 * 1024)
 
+uint8_t  rtl_r8 (uint32_t off) { return RTL_REG8 (&g_rtl8723de, off); }
+uint16_t rtl_r16(uint32_t off) { return RTL_REG16(&g_rtl8723de, off); }
+uint32_t rtl_r32(uint32_t off) { return RTL_REG32(&g_rtl8723de, off); }
+void rtl_w8 (uint32_t off, uint8_t  v) { RTL_REG8 (&g_rtl8723de, off) = v; }
+void rtl_w16(uint32_t off, uint16_t v) { RTL_REG16(&g_rtl8723de, off) = v; }
+void rtl_w32(uint32_t off, uint32_t v) { RTL_REG32(&g_rtl8723de, off) = v; }
+rtl8723de_diag_t *rtl8723de_diag_ptr(void) { return &g_rtl8723de_diag; }
 
 static int rtl8723de_read_bar2(pci_dev_t *dev)
 {
@@ -79,13 +109,40 @@ static int rtl8723de_read_bar2(pci_dev_t *dev)
     return 0;
 }
 
-static int rtl8723de_connect(const char *ssid, const char *password);
-static int rtl8723de_disconnect(void);
-static int rtl8723de_get_networks(
-    wifi_network_t *networks,
-    int max_networks);
-static int rtl8723de_get_state(void);
 
+static uint8_t pci_find_cap(const pci_dev_t *d, uint8_t id)
+{
+    if (!((pci_read32(d->bus, d->dev, d->fn, 0x04) >> 16) & (1u << 4))) return 0;   /* no capability list */
+    uint8_t ptr = pci_read32(d->bus, d->dev, d->fn, 0x34) & 0xFC;
+    for (int guard = 0; ptr && guard < 48; guard++) {
+        uint32_t h = pci_read32(d->bus, d->dev, d->fn, ptr);
+        if ((h & 0xFF) == id) return ptr;
+        ptr = (h >> 8) & 0xFC;
+    }
+    return 0;
+}
+
+static void rtl8723de_wake_to_d0(void)
+{
+    pci_dev_t *d = &g_rtl8723de.pci;
+    uint8_t pm = pci_find_cap(d, 0x01);                                   /* power management capability */
+    if (!pm) { log_info("RTL8723DE", "no power-management capability"); return; }
+    uint32_t pmcsr = pci_read32(d->bus, d->dev, d->fn, pm + 4);
+    g_rtl8723de_diag.pmcsr = pmcsr;
+    log_info("RTL8723DE", "PMCSR=%x (power state D%u)", pmcsr & 0xFFFF, pmcsr & 3);
+    if (pmcsr & 3) { pci_write32(d->bus, d->dev, d->fn, pm + 4, pmcsr & ~3u); msleep(10); }
+}
+
+void rtl8723de_probe_registers(void)
+{
+    static const uint16_t offs[6] = { 0x00, 0x04, 0x08, 0x1C, 0x80, 0xF0 };
+    for (int i = 0; i < 6; i++) {
+        g_rtl8723de_diag.reg[i] = RTL_REG32(&g_rtl8723de, offs[i]);
+        log_info("RTL8723DE", "reg 0x%x = %x", offs[i], g_rtl8723de_diag.reg[i]);
+    }
+    uint32_t cfg1 = g_rtl8723de_diag.reg[5];
+    g_rtl8723de_diag.alive = (cfg1 != 0xFFFFFFFFu && cfg1 != 0);
+}
 
 void pci_debug_root(void)
 {
@@ -243,8 +300,86 @@ static void rtl8723de_set_error(const char *error)
     g_rtl8723de_diag.error[i] = '\0';
 }
 
+/*
+ * Update RTL8723DE scan-result cache.
+ *
+ * Call this from the future scan-result parser
+ * after parsing valid beacon/probe-response frames.
+ */
+static void rtl8723de_update_network_cache(
+    const wifi_network_t *networks,
+    int count)
+{
+    if (count < 0)
+        count = 0;
+
+    if (count > RTL8723DE_MAX_NETWORKS)
+        count = RTL8723DE_MAX_NETWORKS;
+
+    memset(
+        g_rtl8723de_networks,
+        0,
+        sizeof(g_rtl8723de_networks)
+    );
+
+    if (networks && count > 0)
+    {
+        memcpy(
+            g_rtl8723de_networks,
+            networks,
+            (size_t)count * sizeof(wifi_network_t)
+        );
+    }
+
+    g_rtl8723de_network_count = count;
+
+    log_info(
+        "RTL8723DE",
+        "Network cache updated: %d networks",
+        count
+    );
+}
+static int cmdline_has(const char *key)
+{
+    extern char g_cmdline[128];
+    for (int i = 0; g_cmdline[i]; i++) {
+        int j = 0;
+        while (key[j] && g_cmdline[i + j] == key[j]) j++;
+        if (!key[j]) return 1;
+    }
+    return 0;
+}
+
+void rtl8723de_read_link(uint32_t *out)
+{
+    pci_dev_t *d = &g_rtl8723de.pci;
+    uint8_t cap = pci_find_cap(d, 0x10);                   /* PCI Express capability */
+    *out = cap ? pci_read32(d->bus, d->dev, d->fn, cap + 0x10) : 0;   /* link control | link status << 16 */
+}
+
+void rtl8723de_disable_aspm(void)
+{
+    pci_dev_t *d = &g_rtl8723de.pci;
+    uint8_t cap = pci_find_cap(d, 0x10);                       /* PCI Express capability */
+    if (!cap) return;
+    uint32_t lc = pci_read32(d->bus, d->dev, d->fn, cap + 0x10);
+    uint16_t ctl = (uint16_t)lc & (uint16_t)~0x0103;           /* ASPM L0s/L1 off (bits 1:0), Clock PM off (bit 8) */
+    pci_write32(d->bus, d->dev, d->fn, cap + 0x10, ctl);       /* upper half 0: the link-status RW1C bits are left alone */
+    log_info("RTL8723DE", "link control %x -> %x", lc & 0xFFFF, ctl);
+}
+
 int rtl8723de_init(void)
 {
+    rtl8723de_update_network_cache(NULL, 0);
+
+    g_rtl8723de_connected = 0;
+    memset(
+        g_rtl8723de_connected_ssid,
+        0,
+        sizeof(g_rtl8723de_connected_ssid)
+    );
+
+
     pci_dev_t dev;
 
     memset(&g_rtl8723de, 0, sizeof(g_rtl8723de));
@@ -318,7 +453,28 @@ int rtl8723de_init(void)
         log_error("RTL8723DE", "MMIO mapping failed");
         goto error;
     }
-    
+
+    rtl8723de_wake_to_d0();
+    rtl8723de_probe_registers();
+
+    extern char g_cmdline[128];
+    int want = 0;
+    for (int i = 0; g_cmdline[i]; i++) {                       /* search for "wifi_poweron=1" */
+        const char *k = "wifi_poweron=1"; int j = 0;
+        while (k[j] && g_cmdline[i + j] == k[j]) j++;
+        if (!k[j]) { want = 1; break; }
+    }
+
+    int pw = -9;
+    if      (cmdline_has("wifi_poweron=2")) pw = rtl8723de_mac_power_on(1);
+    else if (cmdline_has("wifi_poweron=1")) pw = rtl8723de_mac_power_on(0);
+    else log_info("RTL8723DE", "power-on skipped: boot the 'Wi-Fi power-on test' entry");
+    if (pw == 0)
+    {
+        rtl8723de_fw_download();
+    }
+
+
     g_rtl8723de_diag.mmio_mapped = 1;
     g_rtl8723de_diag.mmio_virt = g_rtl8723de.mmio_base;
 
@@ -338,12 +494,108 @@ error:
     return -1;
 }
 
+/*
+ * Start Wi-Fi scan.
+ *
+ * TEMPORARY STUB:
+ * Hardware scanning is not implemented yet.
+ *
+ * Future implementation:
+ * 1. Configure RTL8723DE hardware.
+ * 2. Load firmware.
+ * 3. Configure DMA rings.
+ * 4. Send firmware scan command.
+ * 5. Receive beacon/probe-response frames.
+ * 6. Parse frames and update network cache.
+ */
 int rtl8723de_scan(void)
 {
-    log_error("RTL8723DE",
-              "Wi-Fi scanning is not implemented yet");
+    if (!g_rtl8723de.initialized)
+    {
+        log_error(
+            "RTL8723DE",
+            "Cannot scan: device is not initialized"
+        );
+
+        return -1;
+    }
+
+    log_error(
+        "RTL8723DE",
+        "Hardware scanning is not implemented"
+    );
+
+    /*
+     * Do not return old or fabricated scan results.
+     */
+    rtl8723de_update_network_cache(NULL, 0);
 
     return -1;
+}
+
+
+/*
+ * Connect to a Wi-Fi network.
+ *
+ * TEMPORARY STUB:
+ * Authentication, association and WPA handshake
+ * are not implemented.
+ */
+int rtl8723de_connect(
+    const char *ssid,
+    const char *password)
+{
+    if (!ssid || !password)
+        return -1;
+
+    if (!g_rtl8723de.initialized)
+    {
+        log_error(
+            "RTL8723DE",
+            "Cannot connect: device is not initialized"
+        );
+
+        return -1;
+    }
+
+    log_error(
+        "RTL8723DE",
+        "Wi-Fi connection is not implemented"
+    );
+
+    return -1;
+}
+
+
+/*
+ * Disconnect from the current Wi-Fi network.
+ *
+ * TEMPORARY STUB.
+ */
+int rtl8723de_disconnect(void)
+{
+    if (!g_rtl8723de.initialized)
+        return -1;
+
+    log_error(
+        "RTL8723DE",
+        "Wi-Fi disconnection is not implemented"
+    );
+
+    return -1;
+}
+
+
+
+/*
+ * Return current driver state.
+ *
+ * This reports the initialization state, not
+ * whether a Wi-Fi connection is established.
+ */
+int rtl8723de_get_state(void)
+{
+    return (int)g_rtl8723de.state;
 }
 
 static const wifi_driver_ops_t rtl8723de_ops =
@@ -361,31 +613,30 @@ const wifi_driver_ops_t *rtl8723de_get_ops(void)
     return &rtl8723de_ops;
 }
 
-static int rtl8723de_connect(const char *ssid, const char *password)
-{
-    (void)ssid;
-    (void)password;
-    return -1; // Not implemented
-}
-
-static int rtl8723de_disconnect(void)
-{
-    return -1; // Not implemented
-}
-
-static int rtl8723de_get_networks(
+int rtl8723de_get_networks(
     wifi_network_t *networks,
     int max_networks)
 {
-    (void)networks;
-    (void)max_networks;
-    return -1; // Not implemented
+    if (!networks || max_networks <= 0)
+        return -1;
+
+    int count = g_rtl8723de_network_count;
+
+    if (count > max_networks)
+        count = max_networks;
+
+    if (count > 0)
+    {
+        memcpy(
+            networks,
+            g_rtl8723de_networks,
+            count * sizeof(wifi_network_t)
+        );
+    }
+
+    return count;
 }
 
-static int rtl8723de_get_state(void)
-{
-    return -1; // Not implemented
-}
 
 #define RTL8723DE_MMIO_BASE 0xFFFFC00000000000ULL
 
@@ -425,4 +676,3 @@ int rtl8723de_map_mmio(void)
 
     return 0;
 }
-

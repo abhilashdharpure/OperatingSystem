@@ -2,14 +2,14 @@
 #include <stddef.h>
 #include "stdint.h"
 
-void* memcpy(void* dst, const void* src, uint16_t num);
-void* memset(void* ptr, int value, uint16_t num);
-int memcmp(const void* ptr1, const void* ptr2, uint16_t num);
+void *memcpy(void *dst, const void *src, size_t num);
+void *memset(void *ptr, int value, size_t num);
+int memcmp(const void *ptr1, const void *ptr2, size_t num);
 
 const char* strchr(const char* str, char chr);
 char* strcpy(char* dst, const char* src);
 unsigned strlen(const char* str);
-size_t strnlen(const char *s, size_t maxlen); 
+size_t strnlen(const char *s, size_t maxlen);
 int strcmp(const char* a, const char* b);
 int strncmp(const char *s1, const char *s2, size_t n);
 char* strncpy(char* dst, const char* src, size_t n);
