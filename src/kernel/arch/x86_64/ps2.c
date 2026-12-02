@@ -45,6 +45,7 @@ struct input_device mouse_dev;
 extern void boot_mark(int slot, uint32_t rgb);
 extern void boot_bits(int row, uint8_t v, uint32_t on);
 extern void xhci_poll(void);
+
 static bool e0_pending = false;
 
 static uint16_t e0_to_evdev(uint8_t make)

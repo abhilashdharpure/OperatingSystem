@@ -15,6 +15,7 @@
 static rtl8723de_device_t g_rtl8723de;
 
 static rtl8723de_diag_t g_rtl8723de_diag;
+extern char g_cmdline[128];
 
 #define RTL8723DE_MAX_NETWORKS 64
 
@@ -189,92 +190,36 @@ void pci_dump_network(void)                          /* class 02: Ethernet is 02
     }
 }
 
-// void rtl8723de_pci_debug(void)
-// {
-//     pci_dev_t dev;
-
-//     log_info("RTL8723DE", "Searching PCI devices...");
-
-//     if (pci_find(RTL8723DE_VENDOR_ID,
-//                  RTL8723DE_DEVICE_ID,
-//                  &dev) != 0)
-//     {
-//         log_error("RTL8723DE",
-//                   "RTL8723DE not present in PCI enumeration");
-
-//         return;
-//     }
-
-//     uint32_t id = pci_read32(
-//         dev.bus, dev.dev, dev.fn, 0x00);
-
-//     uint32_t class_code = pci_read32(
-//         dev.bus, dev.dev, dev.fn, 0x08);
-
-//     uint32_t bar0 = pci_read32(
-//         dev.bus, dev.dev, dev.fn, 0x10);
-
-//     uint32_t bar2 = pci_read32(
-//         dev.bus, dev.dev, dev.fn, 0x18);
-
-//     uint32_t bar3 = pci_read32(
-//         dev.bus, dev.dev, dev.fn, 0x1C);
-
-//     log_info("RTL8723DE",
-//              "PCI location: %02x:%02x.%x",
-//              dev.bus, dev.dev, dev.fn);
-
-//     log_info("RTL8723DE", "PCI ID = 0x%08x", id);
-//     log_info("RTL8723DE", "CLASS = 0x%08x", class_code);
-//     log_info("RTL8723DE", "BAR0 = 0x%08x", bar0);
-//     log_info("RTL8723DE", "BAR2 = 0x%08x", bar2);
-//     log_info("RTL8723DE", "BAR3 = 0x%08x", bar3);
-// }
+void rtl8723de_set_bus_master(int on)
+{
+    pci_dev_t *d = &g_rtl8723de.pci;
+    uint32_t c = pci_read32(d->bus, d->dev, d->fn, 0x04) & 0xFFFFu;   /* low half only: the upper half is RW1C status */
+    c = on ? (c | 4u) : (c & ~4u);
+    pci_write32(d->bus, d->dev, d->fn, 0x04, c);
+}
 
 static int rtl8723de_enable_pci_device(void)
 {
     pci_dev_t *dev = &g_rtl8723de.pci;
+    uint16_t command = (uint16_t)pci_read32(dev->bus, dev->dev, dev->fn, 0x04);
 
-    uint32_t command_status =
-        pci_read32(dev->bus, dev->dev, dev->fn, 0x04);
+    command |= (1U << 0);                 /* I/O space */
+    command |= (1U << 1);                 /* memory space */
+    command &= ~(1U << 2);                /* bus master stays OFF until the receive rings exist */
+    command |= (1U << 10);                /* INTx disable: we poll, and an unhandled level interrupt could hang the machine */
 
-    uint16_t command = (uint16_t)command_status;
+    /* write only the low 16 bits: the upper half is the status register, whose bits are write-1-to-clear */
+    pci_write32(dev->bus, dev->dev, dev->fn, 0x04, (uint32_t)command);
 
-    // Enable:
-    // Bit 0: I/O Space
-    // Bit 1: Memory Space
-    // Bit 2: Bus Master
-    command |= (1U << 0);
-    command |= (1U << 1);
-    command |= (1U << 2);
-
-    // Write only the lower 16 bits.
-    // Avoid writing back the upper status register bits,
-    // some of which are write-one-to-clear.
-    pci_write32(
-        dev->bus,
-        dev->dev,
-        dev->fn,
-        0x04,
-        (uint32_t)command);
-
-    uint32_t verify =
-        pci_read32(dev->bus, dev->dev, dev->fn, 0x04);
-
-    if (((uint16_t)verify & 0x07) != 0x07)
-    {
-        log_error("RTL8723DE",
-                  "Failed to enable PCI command bits: 0x%x",
-                  (unsigned)(uint16_t)verify);
+    uint32_t verify = pci_read32(dev->bus, dev->dev, dev->fn, 0x04);
+    if (((uint16_t)verify & 0x03) != 0x03) {
+        log_error("RTL8723DE", "Failed to enable PCI command bits: 0x%x", (unsigned)(uint16_t)verify);
         return -1;
     }
-
-    log_info("RTL8723DE",
-             "PCI enabled: command=0x%x",
-             (unsigned)(uint16_t)verify);
-
+    log_info("RTL8723DE", "PCI enabled: command=0x%x", (unsigned)(uint16_t)verify);
     return 0;
 }
+
 int rtl8723de_get_diagnostics(rtl8723de_diag_t *out)
 {
     if (!out)
@@ -341,13 +286,34 @@ static void rtl8723de_update_network_cache(
 }
 static int cmdline_has(const char *key)
 {
-    extern char g_cmdline[128];
     for (int i = 0; g_cmdline[i]; i++) {
         int j = 0;
         while (key[j] && g_cmdline[i + j] == key[j]) j++;
         if (!key[j]) return 1;
     }
     return 0;
+}
+
+static int wifi_stage(void)          /* wifi_stage=0..7 on the kernel line; default 3: no DMA */
+{
+    for (int s = 0; s <= 7; s++) {
+        char k[] = "wifi_stage=0"; k[11] = (char)('0' + s);
+        if (cmdline_has(k)) return s;
+    }
+    return 3;
+}
+
+int wifi_peek_level(void)             /* wifi_peek=0..4 on the kernel line; default 0 */
+{
+    static int lv = -1;
+    if (lv < 0) {
+        lv = 0;
+        for (int l = 1; l <= 4; l++) {
+            char k[] = "wifi_peek=0"; k[10] = (char)('0' + l);
+            if (cmdline_has(k)) lv = l;
+        }
+    }
+    return lv;
 }
 
 void rtl8723de_read_link(uint32_t *out)
@@ -455,20 +421,19 @@ int rtl8723de_init(void)
     rtl8723de_wake_to_d0();
     rtl8723de_probe_registers();
 
-    extern char g_cmdline[128];
-    int want = 0;
-    for (int i = 0; g_cmdline[i]; i++) {                       /* search for "wifi_poweron=1" */
-        const char *k = "wifi_poweron=1"; int j = 0;
-        while (k[j] && g_cmdline[i + j] == k[j]) j++;
-        if (!k[j]) { want = 1; break; }
-    }
+    // int want = 0;
+    // for (int i = 0; g_cmdline[i]; i++) {                       /* search for "wifi_poweron=1" */
+    //     const char *k = "wifi_poweron=1"; int j = 0;
+    //     while (k[j] && g_cmdline[i + j] == k[j]) j++;
+    //     if (!k[j]) { want = 1; break; }
+    // }
 
     int pw = -9;
     if      (cmdline_has("wifi_poweron=2")) pw = rtl8723de_mac_power_on(1);
-    else if (cmdline_has("wifi_poweron=3"))
-    {
-        rtl8723de_disable_aspm();
+    else if (cmdline_has("wifi_poweron=3")) {
+        rtl8723de_disable_aspm();          /* the endpoint's ASPM and clock PM off, as the BIOS value caused RxErr on this link */
         msleep(20);
+        rtl8723de_pcie_phy_cfg();          /* Linux does this at probe, before any power-on */
         pw = rtl8723de_mac_power_on(0);
     }
     else if (cmdline_has("wifi_poweron=1")) pw = rtl8723de_mac_power_on(0);
@@ -476,12 +441,20 @@ int rtl8723de_init(void)
     else log_info("RTL8723DE", "power-on skipped: boot the 'Wi-Fi power-on test' entry");
 
     
-    if (pw == 0)
-    {
+    if (pw == 0) {
+        rtl8723de_diag_t *dg = rtl8723de_diag_ptr();
+        int st = wifi_stage();
+        dg->stage_limit = (uint8_t)st;
+        if (st >= 4) rtl8723de_rx_rings_init();            /* the chip must know where frames go before it can receive any */
         rtl8723de_efuse_read();
-        rtl8723de_fw_download(); 
+        if (rtl8723de_fw_download() == 0) {
+            if (st >= 1) { rtl8723de_mac_init();        dg->bringup_done = 1; }
+            if (st >= 2) { rtl8723de_phy_tables_load(); dg->bringup_done = 2; }
+            if (st >= 3) { rtl8723de_phy_post();        dg->bringup_done = 3; }
+            if (st >= 4) { rtl8723de_set_bus_master(1); rtl8723de_rx_filter_enable(); dg->bringup_done = 4; }
+                        if (st >= 5) { rtl8723de_rx_enable_poll(st >= 7 ? 3 : (st >= 6 ? 2 : 1)); dg->bringup_done = (uint8_t)st; }
+        }
     }
-
 
     g_rtl8723de_diag.mmio_mapped = 1;
     g_rtl8723de_diag.mmio_virt = g_rtl8723de.mmio_base;
@@ -644,9 +617,6 @@ int rtl8723de_get_networks(
 
     return count;
 }
-
-
-#define RTL8723DE_MMIO_BASE 0xFFFFC00000000000ULL
 
 int rtl8723de_map_mmio(void)
 {

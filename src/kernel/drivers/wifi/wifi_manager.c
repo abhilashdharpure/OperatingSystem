@@ -12,14 +12,15 @@ int wifi_register_driver(const wifi_driver_ops_t *ops)
 
     g_wifi_driver = ops;
 
-    if (g_wifi_driver->init() != 0)
+    int rc = g_wifi_driver->init();
+    if (rc != 0)
     {
+        log_error("WIFI", "driver init failed: %d", rc);
         g_wifi_driver = NULL;
         return -1;
     }
 
     log_info("WIFI", "Wi-Fi driver initialized");
-
     return 0;
 }
 

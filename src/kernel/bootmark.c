@@ -14,7 +14,7 @@ void boot_mark(int slot, uint32_t rgb)            /* a 24x24 square in the top-l
     }
 }
 
-void boot_fill(uint32_t rgb)                      /* whole screen: call from panic() with red */
+void boot_fill(uint32_t rgb)                      /* whole screen: call from panic(__func__) with red */
 {
     if (!fb_ok()) return;
     for (uint32_t y = 0; y < fb_dev.height; y++) {

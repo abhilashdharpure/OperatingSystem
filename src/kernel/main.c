@@ -559,10 +559,7 @@ void start(BootParams* bootParams, VbeModeInfo* fb_info)
     display_devices_init();
     drm_init();
 
-    // rtl8723de_pci_debug();
-    // rtl8723de_init();
     wifi_proc_init();
-    wifi_manager_init();
 
     battery_devices_init();
 
@@ -576,8 +573,9 @@ end:
     __asm__ volatile("sti");
     log_info("HAL", "Interrupts enabled");
 
-    rtl8723de_init();
     xhci_init();
+    wifi_manager_init();
+
 
     drm_fb_speed_test();
 

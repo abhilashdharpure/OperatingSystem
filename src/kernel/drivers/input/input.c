@@ -10,6 +10,7 @@
 #include "arch/x86_64/events/input_event.h"
 
 // extern void boot_mark(int, uint32_t);
+extern void rtl8723de_rx_poll(void);
 
 static inline unsigned long irq_save_flags_cli(void)
 {
@@ -87,6 +88,7 @@ static int input_can_read(struct file *f)
 {
     ps2_poll();
     xhci_service();
+    rtl8723de_rx_poll();
     struct input_device *d = f->private_data;
     return d->count > 0 || d->acc_x || d->acc_y;
 }
@@ -102,6 +104,7 @@ static int input_read(struct file *file, void *buf, size_t size)
 {
     ps2_poll();
     xhci_service();
+    rtl8723de_rx_poll();
 
     struct input_device *dev = file->private_data;
     if (size < sizeof(InputEvent)) return -22;            /* EINVAL */

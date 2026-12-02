@@ -5,6 +5,7 @@
 #include "arch/x86_64/serial.h"
 #include "arch/x86_64/irq.h"
 #include "paging.h"
+#include "pmm.h"
 
 ISR64Handler g_ISR64Handlers[256];
 extern Process *current_process;
@@ -13,6 +14,31 @@ extern volatile uint64_t dbg_saved_rip;
 extern volatile uint64_t dbg_saved_rsp;
 extern volatile uint64_t dbg_saved_rflags;
 
+extern void boot_fill(uint32_t rgb);
+extern void boot_bits(int row, uint8_t v, uint32_t on);
+extern void panic(const char *msg);
+const void *g_crash_frame;
+
+static inline uint64_t read_cr2(void)
+{
+    uint64_t v;
+    __asm__ volatile("mov %%cr2, %0" : "=r"(v));
+    return v;
+}
+
+/* draw the exception frame as rows of squares: one row = one byte, leftmost square = bit 7 */
+void crash_screen_draw(const void *frame)
+{
+    const ISRFrame64 *f = (const ISRFrame64 *)frame;
+    uint64_t vec = f->vector, err = f->error, rip = f->cpu.rip, cs = f->cpu.cs, cr2 = read_cr2();
+    boot_bits(1, (uint8_t)vec, 0x0000FFFF);                                                     /* cyan: vector */
+    for (int i = 0; i < 2; i++) boot_bits(3 + i, (uint8_t)(err >> (8 * (1 - i))), 0x00FFFF00);  /* yellow: error code */
+    for (int i = 0; i < 6; i++) boot_bits(6 + i, (uint8_t)(rip >> (8 * (5 - i))), 0x00FFFFFF);  /* white: RIP, 48 bits */
+    for (int i = 0; i < 6; i++) boot_bits(13 + i, (uint8_t)(cr2 >> (8 * (5 - i))), 0x00FF00FF); /* magenta: CR2, 48 bits */
+    boot_bits(20, (uint8_t)cs, 0x0000FF00);                                                     /* green: CS, should be 00001000 */
+}
+
+#define CRASH(msg) do { g_crash_frame = r; panic(msg); } while (0)    /* r is the handler's frame parameter */
 
 void x64_ISR_InitializeGates();
 
@@ -42,15 +68,6 @@ void x64_ISR_Initialize()
     
     x64_IDT_EnableGate(0x80);
 }
-
-static inline uint64_t read_cr2(void)
-{
-    uint64_t v; 
-    __asm__ volatile("mov %%cr2, %0" : "=r"(v));
-    return v;
-}
-
-
 
 void dump_iret_frame(uint64_t *sp)
 {
@@ -203,7 +220,7 @@ void x64_ISR_Handler(ISRFrame64* r)
             dump_iret_frame(iret);
 
             // Panic to preserve logs
-            panic();
+            CRASH("#GP");
         }
 
 
@@ -277,7 +294,7 @@ void x64_ISR_Handler(ISRFrame64* r)
                 if (cr2 < p->stack_guard_page || cr2 < p->stack_soft_limit_bottom) {
                     log_critical("PF", "stack overflow: cr2=0x%llx", cr2);
                     // TODO: send SIGSEGV / kill process
-                    panic();
+                    CRASH("stack overflow");
                 }
             }
 
@@ -314,8 +331,7 @@ void x64_ISR_Handler(ISRFrame64* r)
             dbg_saved_rsp,
             dbg_saved_rflags);
 
-
-            panic();
+            CRASH("#PF");
         }
 
 
@@ -329,7 +345,7 @@ void x64_ISR_Handler(ISRFrame64* r)
         );
 
 
-        panic();
+        CRASH("exception");
     }
 
     if (r->vector == 0x80) {

@@ -9,7 +9,7 @@
 #define RTL8723DE_DEVICE_ID 0xD723
 
 
-#define RTL8723DE_MMIO_BASE  0xFFFFC00000000000ULL
+#define RTL8723DE_MMIO_BASE  0xFFFFFFFFDA000000ULL
 #define RTL8723DE_MMIO_SIZE  0x10000ULL
 
 #define RTL_REG8(dev, offset) \
@@ -68,3 +68,17 @@ void rtl8723de_read_link(uint32_t *out);
 void rtl8723de_disable_aspm(void);
 int rtl8723de_fw_download(void);
 int rtl8723de_efuse_read(void);
+int rtl8723de_pcie_phy_cfg(void);
+int rtl8723de_phy_tables_load(void);
+int rtl8723de_mac_init(void);
+int rtl8723de_phy_post(void);
+int rtl8723de_rx_init(void);
+void rtl8723de_rx_poll(void);
+void rtl8723de_set_bus_master(int on);
+rtl8723de_diag_t *rtl8723de_diag_ptr(void);
+int rtl8723de_rx_rings_init(void);
+int rtl8723de_rx_filter_enable(void);
+void rtl8723de_rx_enable_poll(int mode);
+int wifi_peek_level(void);
+int rtl8723de_rx_mode(void);
+void rtl8723de_rx_peek(int level);

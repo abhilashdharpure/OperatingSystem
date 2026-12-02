@@ -21,6 +21,7 @@
 #include <syscall/sys_execve.h>
 #include "syscall/eventfd.h"
 #include "arch/x86_64/cpu.h"
+#include "kmalloc.h"
 
 #define MEMBARRIER_CMD_QUERY                     0
 #define MEMBARRIER_CMD_GLOBAL                    (1 << 0)
@@ -664,7 +665,7 @@ uint64_t sys_brk(uint64_t new_brk)
 {
     if (!current_process) {
         log_critical("BRK", "sys_brk: current_process is NULL (new=%llx)", new_brk);
-        panic();
+        panic(__func__);
     }
 
     // log_info("BRK",
@@ -697,7 +698,7 @@ uint64_t sys_brk(uint64_t new_brk)
             current_process->brk_end,
             current_process->brk_end_limit,
             new_brk);
-        panic();
+        panic(__func__);
     }
 
     /* Enforce heap bounds */
@@ -740,7 +741,7 @@ uint64_t sys_brk(uint64_t new_brk)
                          PAGE_PRESENT | PAGE_RW | PAGE_USER) != 0) {
                 log_critical("BRK",
                     "sys_brk: map_page failed for heap va=%llx", va);
-                panic();
+                panic(__func__);
             }
         }
 

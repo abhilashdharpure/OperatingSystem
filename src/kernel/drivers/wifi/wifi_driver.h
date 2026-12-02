@@ -92,6 +92,25 @@ typedef struct
     uint16_t efuse_rtl_id, efuse_vid, efuse_did, efuse_used;
     uint8_t  mac[6];
     uint8_t xtal_cap, thermal_meter, efuse_afe;
+    uint8_t phy_para_written, phy_para_failed;
+    uint32_t tbl_tiles[4], tbl_conds[4], tbl_writes[4];     /* 0 MAC, 1 BB, 2 AGC, 3 RF */
+    uint32_t bb_ok, bb_bad, bb_bad_addr, bb_bad_got, bb_bad_want;
+    uint8_t  phy_loaded;
+    uint16_t bb_bad_addrs[4];
+    int      mac_rc, llt_rc, rx_rc, rx_ready;
+    uint8_t  phy_post;
+    uint16_t cr_after_mac;
+    uint32_t rcr_after_mac, rcr_rb, rxflt_rb;
+    uint32_t rx_frames, rx_c2h, rx_crc, rx_bad_len, rx_mgmt, rx_beacon, rx_nets, rx_tag_bad;
+    uint32_t rx_raw_idx, rx_hw_idx, rx_rp, rx_first_w0;
+    uint8_t  rx_first[24], rx_first_n;
+    uint8_t stage_limit, bringup_done;
+    uint32_t rx_polls, rx_hw_oob;
+    uint16_t rx_bd0_pkt;
+    uint8_t  rx_buf0[32];
+    uint8_t  peek_level;
+    uint32_t rx_bd0_dma, rx_pa_skipped;
+    uint64_t rx_bd_pa, rx_buf_pa_min, rx_buf_pa_max;
 } rtl8723de_diag_t;
 
 int rtl8723de_get_diagnostics(rtl8723de_diag_t *out);

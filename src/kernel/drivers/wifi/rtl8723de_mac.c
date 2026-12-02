@@ -4,6 +4,7 @@
 #include "rtl8723de.h"
 #include "rtl8723de_regs.h"
 #include "arch/x86_64/xhci.h"
+#include "rtw_consts.h"
 
 extern void udelay(uint32_t us);
 extern void msleep(uint32_t ms);
@@ -192,6 +193,9 @@ int rtl8723de_mac_power_on(int skip_ldo)
 }
 int rtl8723de_mac_power_off(void)
 {
+    rtl_w32(REG_RCR, 0);                         /* stop accepting frames */
+    rtl8723de_set_bus_master(0);                 /* no DMA from now on */
+
     if (rtl_r8(REG_CR) == 0xEA) return 0;                         /* already off */
     uint8_t cut_mask = (uint8_t)(1u << (((rtl_r32(REG_SYS_CFG1) >> 12) & 0xF) + 1));
     rtl_w8(REG_RSV_CTRL, 0);                                      /* unlock first, as the on path does */

@@ -40,7 +40,7 @@ static std::string read_all(const char* path)
     std::string s;
     int fd = open(path, O_RDONLY);
     if (fd < 0) return s;
-    char b[1024];
+    char b[8192];
     ssize_t n;
     while ((n = read(fd, b, sizeof b)) > 0 && s.size() < 64 * 1024) s.append(b, (size_t)n);
     close(fd);

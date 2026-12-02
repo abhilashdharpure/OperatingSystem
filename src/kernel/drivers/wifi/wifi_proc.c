@@ -18,11 +18,18 @@
 
 static int g_wifi_driver_ready = 0;
 extern int rtl8723de_mac_power_off(void);
+extern void rtl8723de_rx_poll(void);
+extern void msleep(uint32_t ms);
+extern int wifi_peek_level(void);
+extern int rtl8723de_rx_mode(void);
+extern void rtl8723de_rx_peek(int level);
+extern void msleep(uint32_t ms);
+extern int wifi_peek_level(void);
 
 wifi_network_t g_wifi_networks[WIFI_NETWORK_CACHE_SIZE];
 
 static int g_wifi_network_count = 0;
-
+void wifi_beacon_selftest(void);
 /*
  * Return number of cached networks.
  */
@@ -67,9 +74,6 @@ static void wifi_update_network_cache(
 
     if (count > WIFI_NETWORK_CACHE_SIZE)
         count = WIFI_NETWORK_CACHE_SIZE;
-
-    log_info("WIFI", "memset 1 called...");
-    log_info("WIFI", "wifi count = %d", count);
 
     memset(g_wifi_networks, 0, sizeof(g_wifi_networks));
 
@@ -261,11 +265,25 @@ static void wifi_append_network(char *buffer, size_t buffer_size, size_t *pos, c
     if (w > 0) { *pos += (size_t)w; if (*pos >= buffer_size) *pos = buffer_size - 1; }
 }
 
+
 static int wifi_read(struct file *f, void *buf, size_t size)
 {
-    char t[2048];
+    static char t[2048];
     size_t pos = 0;
     memset(t, 0, sizeof t);
+
+    int lv = wifi_peek_level();
+    if (lv >= 1) msleep(100);                               /* level 1: the wait only, no hardware access */
+    rtl8723de_rx_peek(lv);
+    if (rtl8723de_rx_mode())
+        for (int i = 0; i < 20; i++) { rtl8723de_rx_poll(); msleep(5); }
+
+    {
+        wifi_network_t tmp[WIFI_NETWORK_CACHE_SIZE];                      /* what the receive path published (wifi_scan.c) */
+        int n = wifi_get_networks(tmp, WIFI_NETWORK_CACHE_SIZE);
+        if (n > 0) wifi_update_network_cache(tmp, n);
+    }
+
 
     int count = wifi_get_network_count();
     if (count < 0) count = 0;
@@ -280,7 +298,7 @@ static int wifi_read(struct file *f, void *buf, size_t size)
                                                           : "Detected";
         char mac[18]; fmt_mac(mac, dg.mac);
         pos += ksnprintf(t + pos, sizeof(t) - pos,
-                         "ADAPTER=Realtek RTL8723DE\nHW_STATE=%s\nHW_MAC=%s\nSCAN=unsupported\n", hw, mac);
+                         "ADAPTER=Realtek RTL8723DE\nHW_STATE=%s\nHW_MAC=%s\nSCAN=%s\n", hw, mac, dg.rx_ready ? "passive" : "unsupported");
     }
 
     for (int i = 0; i < count && pos < sizeof(t) - 80; i++) {
@@ -411,10 +429,79 @@ static void wifi_append_diagnostics(char *buffer, size_t buffer_size, size_t *po
     diag_hex(buffer, buffer_size, pos, "XTAL_CAP",      diag.xtal_cap, 2);
     diag_hex(buffer, buffer_size, pos, "THERMAL_METER", diag.thermal_meter, 2);
     diag_hex(buffer, buffer_size, pos, "EFUSE_AFE",     diag.efuse_afe, 2);
+    diag_int(buffer, buffer_size, pos, "PHY_PARA_WRITTEN", diag.phy_para_written);
+    diag_int(buffer, buffer_size, pos, "PHY_PARA_FAILED",  diag.phy_para_failed);
+
+    static const char *const tn[4] = { "MAC", "BB", "AGC", "RF" };
+    for (int i = 0; i < 4; i++) {
+        char k[24] = "TBL_", *p = k + 4; const char *s = tn[i]; while (*s) *p++ = *s++;
+        const char *suf = "_WRITES"; while (*suf) *p++ = *suf++; *p = 0;
+        diag_int(buffer, buffer_size, pos, k, (int)diag.tbl_writes[i]);
+    }
+    diag_int(buffer, buffer_size, pos, "BB_VERIFY_OK",  (int)diag.bb_ok);
+    diag_int(buffer, buffer_size, pos, "BB_VERIFY_BAD", (int)diag.bb_bad);
+    diag_hex(buffer, buffer_size, pos, "BB_BAD_ADDR", diag.bb_bad_addr, 4);
+    diag_hex(buffer, buffer_size, pos, "BB_BAD_GOT",  diag.bb_bad_got, 8);
+    diag_hex(buffer, buffer_size, pos, "BB_BAD_WANT", diag.bb_bad_want, 8);
+    diag_hex(buffer, buffer_size, pos, "BB_BAD_0", diag.bb_bad_addrs[0], 4);
+    diag_hex(buffer, buffer_size, pos, "BB_BAD_1", diag.bb_bad_addrs[1], 4);
+
+
+    diag_int(buffer, buffer_size, pos, "MAC_INIT_RC", diag.mac_rc);
+    diag_int(buffer, buffer_size, pos, "LLT_RC",      diag.llt_rc);
+    diag_hex(buffer, buffer_size, pos, "CR_AFTER_MAC",  diag.cr_after_mac, 4);
+    diag_hex(buffer, buffer_size, pos, "RCR_AFTER_MAC", diag.rcr_after_mac, 8);
+    diag_int(buffer, buffer_size, pos, "PHY_POST",    diag.phy_post);
+    diag_int(buffer, buffer_size, pos, "RX_INIT_RC",  diag.rx_rc);
+    diag_hex(buffer, buffer_size, pos, "RCR_NOW",     diag.rcr_rb, 8);
+    diag_hex(buffer, buffer_size, pos, "RXFLTMAP0",   diag.rxflt_rb, 4);
+    diag_int(buffer, buffer_size, pos, "RX_FRAMES",   (int)diag.rx_frames);
+    diag_int(buffer, buffer_size, pos, "RX_C2H",      (int)diag.rx_c2h);
+    diag_int(buffer, buffer_size, pos, "RX_CRC_ERR",  (int)diag.rx_crc);
+    diag_int(buffer, buffer_size, pos, "RX_MGMT",     (int)diag.rx_mgmt);
+    diag_int(buffer, buffer_size, pos, "RX_BEACONS",  (int)diag.rx_beacon);
+    diag_int(buffer, buffer_size, pos, "RX_NETWORKS", (int)diag.rx_nets);
+    diag_int(buffer, buffer_size, pos, "RX_TAG_MISMATCH", (int)diag.rx_tag_bad);
+    diag_hex(buffer, buffer_size, pos, "RX_IDX_RAW",  diag.rx_raw_idx, 8);
+    diag_hex(buffer, buffer_size, pos, "RX_FIRST_W0", diag.rx_first_w0, 8);
+    {
+        char h[24 * 3 + 1];
+        for (int i = 0; i < 24; i++) { fmt_hex(h + i * 3, diag.rx_first[i], 2); h[i * 3 + 2] = ' '; }
+        h[24 * 3] = 0;
+        diag_put(buffer, buffer_size, pos, "RX_FIRST_BYTES", h);
+    }
+
+    diag_int(buffer, buffer_size, pos, "BRINGUP_LIMIT", diag.stage_limit);
+    diag_int(buffer, buffer_size, pos, "BRINGUP_DONE",  diag.bringup_done);
+
+    diag_int(buffer, buffer_size, pos, "RX_POLLS",    (int)diag.rx_polls);
+    diag_int(buffer, buffer_size, pos, "RX_HW_OOB",   (int)diag.rx_hw_oob);
+    diag_hex(buffer, buffer_size, pos, "RX_HW_IDX",   diag.rx_hw_idx, 4);
+    diag_hex(buffer, buffer_size, pos, "RX_BD0_PKT",  diag.rx_bd0_pkt, 4);
+    {
+        char h[32 * 3 + 1];
+        for (int i = 0; i < 32; i++) { fmt_hex(h + i * 3, diag.rx_buf0[i], 2); h[i * 3 + 2] = ' '; }
+        h[32 * 3] = 0;
+        diag_put(buffer, buffer_size, pos, "RX_BUF0_BYTES", h);
+    }
+
+    extern uint64_t g_root_image_base, g_root_image_size;
+    diag_int(buffer, buffer_size, pos, "PEEK_LEVEL",     diag.peek_level);
+    diag_int(buffer, buffer_size, pos, "RX_PA_SKIPPED",  (int)diag.rx_pa_skipped);
+    diag_hex(buffer, buffer_size, pos, "RX_BD_PA",       diag.rx_bd_pa, 9);
+    diag_hex(buffer, buffer_size, pos, "RX_BUF_PA_MIN",  diag.rx_buf_pa_min, 9);
+    diag_hex(buffer, buffer_size, pos, "RX_BUF_PA_MAX",  diag.rx_buf_pa_max, 9);
+    diag_hex(buffer, buffer_size, pos, "RAMDISK_BASE",   g_root_image_base, 9);
+    diag_hex(buffer, buffer_size, pos, "RAMDISK_END",    g_root_image_base + g_root_image_size, 9);
+    diag_hex(buffer, buffer_size, pos, "RX_BD0_DMA",     diag.rx_bd0_dma, 8);
 }
+
+
 static int wifi_diag_read(struct file *f, void *buf, size_t size)
 {
-    char t[6144];
+    rtl8723de_rx_peek(wifi_peek_level());
+
+    static char t[6144];
     size_t pos = 0;
     memset(t, 0, sizeof t);
     wifi_append_diagnostics(t, sizeof t, &pos);
@@ -422,165 +509,6 @@ static int wifi_diag_read(struct file *f, void *buf, size_t size)
 }
 
 static struct file_operations wifi_diag_fops = { .read = wifi_diag_read };
-
-// /*
-//  * Append RTL8723DE diagnostics.
-//  */
-// static void wifi_append_diagnostics(
-//     char *buffer,
-//     size_t buffer_size,
-//     size_t *pos)
-// {
-//     rtl8723de_diag_t diag;
-
-//     if (!buffer || !pos || *pos >= buffer_size)
-//         return;
-
-//     memset(&diag, 0, sizeof(diag));
-
-//     if (rtl8723de_get_diagnostics(&diag) != 0)
-//         return;
-
-//     uint32_t phys_low  = (uint32_t)diag.mmio_phys;
-//     uint32_t phys_high = (uint32_t)(diag.mmio_phys >> 32);
-
-//     uint32_t virt_low  = (uint32_t)diag.mmio_virt;
-//     uint32_t virt_high = (uint32_t)(diag.mmio_virt >> 32);
-
-//     int written = ksnprintf(
-//         buffer + *pos,
-//         buffer_size - *pos,
-
-//         "DIAG=ERROR=%s "
-//         "PCI_FOUND=%d "
-//         "BAR2_VALID=%d "
-//         "PCI_ENABLED=%d "
-//         "MMIO_MAPPED=%d "
-//         "PCI_ID=0x%x "
-//         "PCI_CLASS=0x%x "
-//         "BAR0=0x%x "
-//         "BAR2=0x%x "
-//         "BAR3=0x%x "
-//         "BUS=%d DEVICE=%d FUNCTION=%d "
-//         "MMIO_PHYS_HI=%d MMIO_PHYS_LO=%d "
-//         "MMIO_VIRT_HI=%d MMIO_VIRT_LO=%d "
-//         "MMIO_SIZE=%d COUNT=%d\n",
-
-//         diag.error ? diag.error : "None",
-//         (int)diag.pci_found,
-//         (int)diag.bar2_valid,
-//         (int)diag.pci_enabled,
-//         (int)diag.mmio_mapped,
-//         (unsigned int)diag.pci_id,
-//         (unsigned int)diag.pci_class,
-//         (unsigned int)diag.bar0,
-//         (unsigned int)diag.bar2,
-//         (unsigned int)diag.bar3,
-//         (int)diag.bus,
-//         (int)diag.device,
-//         (int)diag.function,
-//         (unsigned int)phys_high,
-//         (unsigned int)phys_low,
-//         (unsigned int)virt_high,
-//         (unsigned int)virt_low,
-//         (int)diag.mmio_size,
-//         g_wifi_network_count
-//     );
-
-//     if (written > 0)
-//     {
-//         size_t remaining = buffer_size - *pos;
-
-//         if ((size_t)written >= remaining)
-//             *pos = buffer_size - 1;
-//         else
-//             *pos += (size_t)written;
-//     }
-// }
-
-// /*
-//  * /proc/net/wifi read operation.
-//  */
-// static int wifi_read(
-//     struct file *f,
-//     void *buf,
-//     size_t size)
-// {
-//     char t[WIFI_PROC_BUFFER_SIZE];
-
-//     size_t pos = 0;
-
-//     log_info("WIFI", "memset 6 called...");
-
-//     memset(t, 0, sizeof(t));
-
-//     int count = wifi_get_network_count();
-
-//     if (count < 0)
-//         count = 0;
-
-//     pos += ksnprintf(
-//         t + pos,
-//         sizeof(t) - pos,
-//         "STATUS=%s\nCOUNT=%d\n",
-//         wifi_is_ready() ? "READY" : "NOT_READY",
-//         count
-//     );
-
-//     rtl8723de_diag_t dg;
-//     memset(&dg, 0, sizeof dg);
-//     if (rtl8723de_get_diagnostics(&dg) == 0 && dg.pci_found) {
-//         const char *hw = (dg.fw_rc == 0 && dg.stage == 5) ? "firmware running"
-//                        : (dg.stage == 5)                  ? "powered, no firmware"
-//                                                           : "detected";
-//         char mac[18];
-//         for (int i = 0; i < 6; i++) { fmt_hex(mac + i * 3, dg.mac[i], 2); mac[i * 3 + 2] = (i < 5) ? ':' : 0; }
-//         pos += ksnprintf(t + pos, sizeof(t) - pos,
-//                          "NETWORK=ADAPTER=Realtek RTL8723DE\nNETWORK=HW_STATE=%s\nNETWORK=HW_MAC=%s\n", hw, mac);
-//     }
-
-//     /*
-//      * Print cached networks.
-//      */
-//     for (int i = 0; i < count; i++)
-//     {
-//         wifi_network_t net;
-
-//         log_info("WIFI", "memset 7 called...");
-
-//         memset(&net, 0, sizeof(net));
-
-//         if (wifi_get_network(i, &net) != 0)
-//             continue;
-
-//         wifi_append_network(
-//             t,
-//             sizeof(t),
-//             &pos,
-//             &net
-//         );
-
-//         if (pos >= sizeof(t) - 1)
-//             break;
-//     }
-
-//     /*
-//      * Append hardware diagnostics.
-//      */
-//     wifi_append_diagnostics(
-//         t,
-//         sizeof(t),
-//         &pos
-//     );
-
-//     return text_read(
-//         f,
-//         buf,
-//         size,
-//         t,
-//         pos
-//     );
-// }
 
 /*
  * Proc file operations.
@@ -604,6 +532,7 @@ static struct file_operations wifi_ctl_fops = { .write = wifi_ctl_write };
  */
 int wifi_proc_init(void)
 {
+    wifi_beacon_selftest();
     /*
      * Initialize the network cache with an initial scan.
      */
