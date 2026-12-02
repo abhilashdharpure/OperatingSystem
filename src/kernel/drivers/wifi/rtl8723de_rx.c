@@ -21,6 +21,8 @@
 #define PCI_RXBD_IDX     0x3B4                    /* low 12 bits: host index; bits 27:16: hardware index */
 #define PCI_TXBD_RWPTR_CLR 0x39C
 
+#define BIT_CBSSID_BCN              BIT(7)
+#define BIT_CBSSID_DATA             BIT(6)
 #define RX_LEN 64
 #define RX_BUF 4096
 #define TX_RING_ENTRIES 16
@@ -113,7 +115,9 @@ int rtl8723de_rx_filter_enable(void)             /* passive scanning: accept man
     rtl_w16(REG_RXFLTMAP0, 0xFFFF);
     rtl_w16(REG_RXFLTMAP1, 0);
     rtl_w16(REG_RXFLTMAP2, 0);
-    rtl_w32(REG_RCR, WLAN_RCR_CFG | BIT_AAP | BIT_AMF | BIT_AB | BIT_AM | BIT_APM | BIT_APP_PHYSTS);
+    uint32_t rcr = WLAN_RCR_CFG | BIT_AAP | BIT_AMF | BIT_AB | BIT_AM | BIT_APM | BIT_APP_PHYSTS;
+    rcr &= ~(BIT_CBSSID_DATA | BIT_CBSSID_BCN);                 /* CBSSID_DATA | CBSSID_BCN: accept beacons from every access point (we are not associated) */
+    rtl_w32(REG_RCR, rcr);
     d->rcr_rb   = rtl_r32(REG_RCR);
     d->rxflt_rb = rtl_r16(REG_RXFLTMAP0);
     return 0;
@@ -135,9 +139,10 @@ static void rx_process(const uint8_t *b)
     uint32_t off = 24 + drv + shift;
     if (!len || off + len > RX_BUF) { d->rx_bad_len++; return; }
 
-    int8_t rssi = -100;
+        int8_t rssi = -100;
     if (physt) {
-        const uint8_t *ps = b + 24 + shift;
+        const uint8_t *ps = b + 24 + shift;                              /* declare ps first */
+        if (!d->rx_phy_n) { memcpy(d->rx_phy, ps, 8); d->rx_phy_n = 1; }
         uint8_t page = ps[0] & 0xF, pwdb = ps[1];
         rssi = (int8_t)(page == 0 ? (int)pwdb - 97 : (int)pwdb - 110);
     }
@@ -145,6 +150,14 @@ static void rx_process(const uint8_t *b)
 #ifdef BIT_APP_FCS
     if (rtl_r32(REG_RCR) & BIT_APP_FCS) flen = len > 4 ? len - 4 : 0;    /* the chip appends the 4-byte FCS */
 #endif
+
+    const uint8_t *f = b + off;
+    d->rx_type_cnt[(f[0] >> 2) & 3]++;
+    if (((f[0] >> 2) & 3) == 0) d->rx_sub_cnt[f[0] >> 4]++;
+    if (!d->rx_pl_n) { memcpy(d->rx_pl, f, 32); d->rx_pl_len = (uint16_t)len; d->rx_pl_n = 1; }
+    d->rx_last_rssi = rssi;
+    d->rx_last_rate = (uint8_t)(ld32(b + 12) & 0x7F);
+    
     d->rx_mgmt++;
     wifi_network_t n;
     if (wifi_parse_mgmt_frame(b + off, flen, rssi, cur_channel, &n)) {
@@ -154,7 +167,11 @@ static void rx_process(const uint8_t *b)
 }
 
 static volatile int rx_mode;       /* 0 off, 1 read the hardware index only, 2 consume and re-arm buffers, 3 also parse frames */
-void rtl8723de_rx_enable_poll(int mode) { rx_mode = mode; }
+void rtl8723de_rx_enable_poll(int mode)
+{
+    rx_mode = mode;
+    rtl8723de_diag_ptr()->rx_ready = (mode >= 3);        /* the page then says "passive" instead of "not available" */
+}
 
 int rtl8723de_rx_mode(void) { return rx_mode; }
 
@@ -182,6 +199,7 @@ void rtl8723de_rx_poll(void)       /* syscall context only: never from an interr
     uint32_t raw = rtl_r32(PCI_RXBD_IDX);
     uint32_t hw = (raw >> 16) & 0xFFF;
     d->rx_raw_idx = raw; d->rx_hw_idx = hw; d->rx_polls++;
+    d->rcr_live = rtl_r32(REG_RCR);
 
     if (rx_mode >= 2) {
         if (hw >= RX_LEN) d->rx_hw_oob++;                                   /* an index outside the ring: skip */

@@ -116,7 +116,11 @@ int rtl8723de_efuse_read(void)
 
     const uint8_t *l = g_efuse_log;
     d->efuse_rtl_id = (uint16_t)(l[0] | (l[1] << 8));
-    memcpy(d->mac, l + 0xD0, 6);                                    /* the PCIe variant's MAC address */
+    memcpy(d->mac, l + 0xD0, 6);
+
+    d->ef_c1 = l[0xC1]; d->ef_c3 = l[0xC3]; d->ef_c9 = l[0xC9]; d->ef_ca = l[0xCA];
+
+    memcpy(d->efuse_rf, l + 0xB8, 24);            /* RF-related eFuse bytes 0xB8..0xCF: antenna and Bluetooth settings */                        /* the PCIe variant's MAC address */
     d->efuse_vid = (uint16_t)(l[0xD6] | (l[0xD7] << 8));
     d->efuse_did = (uint16_t)(l[0xD8] | (l[0xD9] << 8));
     d->efuse_used = 0;

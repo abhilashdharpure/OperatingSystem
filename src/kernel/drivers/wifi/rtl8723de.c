@@ -294,6 +294,20 @@ static int cmdline_has(const char *key)
     return 0;
 }
 
+static int cmdline_int(const char *key, int def)       /* "key=NN" on the kernel line */
+{
+    for (int i = 0; g_cmdline[i]; i++) {
+        int j = 0;
+        while (key[j] && g_cmdline[i + j] == key[j]) j++;
+        if (!key[j]) {
+            int v = 0, n = 0;
+            while (g_cmdline[i + j] >= '0' && g_cmdline[i + j] <= '9' && n < 3) { v = v * 10 + (g_cmdline[i + j] - '0'); j++; n++; }
+            return n ? v : def;
+        }
+    }
+    return def;
+}
+
 static int wifi_stage(void)          /* wifi_stage=0..7 on the kernel line; default 3: no DMA */
 {
     for (int s = 0; s <= 7; s++) {
@@ -450,9 +464,15 @@ int rtl8723de_init(void)
         if (rtl8723de_fw_download() == 0) {
             if (st >= 1) { rtl8723de_mac_init();        dg->bringup_done = 1; }
             if (st >= 2) { rtl8723de_phy_tables_load(); dg->bringup_done = 2; }
-            if (st >= 3) { rtl8723de_phy_post();        dg->bringup_done = 3; }
+            if (st >= 3) {
+                rtl8723de_phy_post();
+                if (!cmdline_has("wifi_nopost2=1")) rtl8723de_phy_post2();
+                rtl8723de_lck();
+                rtl8723de_set_channel((uint8_t)cmdline_int("wifi_ch=", 6));
+                dg->bringup_done = 3;
+            }
             if (st >= 4) { rtl8723de_set_bus_master(1); rtl8723de_rx_filter_enable(); dg->bringup_done = 4; }
-                        if (st >= 5) { rtl8723de_rx_enable_poll(st >= 7 ? 3 : (st >= 6 ? 2 : 1)); dg->bringup_done = (uint8_t)st; }
+            if (st >= 5) { rtl8723de_rx_enable_poll(st >= 7 ? 3 : (st >= 6 ? 2 : 1)); dg->bringup_done = (uint8_t)st; }
         }
     }
 

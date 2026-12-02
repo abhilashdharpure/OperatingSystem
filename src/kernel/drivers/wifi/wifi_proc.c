@@ -494,6 +494,45 @@ static void wifi_append_diagnostics(char *buffer, size_t buffer_size, size_t *po
     diag_hex(buffer, buffer_size, pos, "RAMDISK_BASE",   g_root_image_base, 9);
     diag_hex(buffer, buffer_size, pos, "RAMDISK_END",    g_root_image_base + g_root_image_size, 9);
     diag_hex(buffer, buffer_size, pos, "RX_BD0_DMA",     diag.rx_bd0_dma, 8);
+
+    diag_int(buffer, buffer_size, pos, "RX_TYPE_MGMT",  (int)diag.rx_type_cnt[0]);
+    diag_int(buffer, buffer_size, pos, "RX_TYPE_CTRL",  (int)diag.rx_type_cnt[1]);
+    diag_int(buffer, buffer_size, pos, "RX_TYPE_DATA",  (int)diag.rx_type_cnt[2]);
+    diag_int(buffer, buffer_size, pos, "RX_SUB_BEACON",    (int)diag.rx_sub_cnt[8]);
+    diag_int(buffer, buffer_size, pos, "RX_SUB_PROBERESP", (int)diag.rx_sub_cnt[5]);
+    diag_int(buffer, buffer_size, pos, "RX_SUB_PROBEREQ",  (int)diag.rx_sub_cnt[4]);
+    int other = 0; for (int i = 0; i < 16; i++) if (i != 4 && i != 5 && i != 8) other += (int)diag.rx_sub_cnt[i];
+    diag_int(buffer, buffer_size, pos, "RX_SUB_OTHER",  other);
+    diag_int(buffer, buffer_size, pos, "RX_LAST_RSSI",  diag.rx_last_rssi);
+    diag_int(buffer, buffer_size, pos, "RX_LAST_RATE",  diag.rx_last_rate);
+    diag_int(buffer, buffer_size, pos, "RX_PAYLOAD_LEN", diag.rx_pl_len);
+    {
+        char h[32 * 3 + 1];
+        for (int i = 0; i < 32; i++) { fmt_hex(h + i * 3, diag.rx_pl[i], 2); h[i * 3 + 2] = ' '; }
+        h[32 * 3] = 0;
+        diag_put(buffer, buffer_size, pos, "RX_PAYLOAD_BYTES", h);
+    }
+
+    diag_int(buffer, buffer_size, pos, "LCK_DONE", diag.lck_done);
+    diag_int(buffer, buffer_size, pos, "CHANNEL",  diag.channel);
+    {
+        char h[24 * 3 + 1];
+        for (int i = 0; i < 24; i++) { fmt_hex(h + i * 3, diag.efuse_rf[i], 2); h[i * 3 + 2] = ' '; }
+        h[24 * 3] = 0;
+        diag_put(buffer, buffer_size, pos, "EFUSE_B8_CF", h);
+    }
+
+    diag_hex(buffer, buffer_size, pos, "RCR_LIVE",       diag.rcr_live, 8);
+    diag_hex(buffer, buffer_size, pos, "EFUSE_C1_BOARD", diag.ef_c1, 2);
+    diag_hex(buffer, buffer_size, pos, "EFUSE_C3_BT",    diag.ef_c3, 2);
+    diag_hex(buffer, buffer_size, pos, "EFUSE_C9_ANT",   diag.ef_c9, 2);
+    diag_hex(buffer, buffer_size, pos, "EFUSE_CA_RFE",   diag.ef_ca, 2);
+    {
+        char h[8 * 3 + 1];
+        for (int i = 0; i < 8; i++) { fmt_hex(h + i * 3, diag.rx_phy[i], 2); h[i * 3 + 2] = ' '; }
+        h[8 * 3] = 0;
+        diag_put(buffer, buffer_size, pos, "RX_PHY_BYTES", h);
+    }
 }
 
 

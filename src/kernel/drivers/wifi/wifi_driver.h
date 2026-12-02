@@ -111,6 +111,14 @@ typedef struct
     uint8_t  peek_level;
     uint32_t rx_bd0_dma, rx_pa_skipped;
     uint64_t rx_bd_pa, rx_buf_pa_min, rx_buf_pa_max;
+    uint32_t rx_type_cnt[4];       /* 802.11 frame type of accepted frames: 0 management, 1 control, 2 data */
+    uint32_t rx_sub_cnt[16];       /* management subtypes: 4 probe request, 5 probe response, 8 beacon, 11 auth, 13 action */
+    uint8_t  rx_pl[32];  uint16_t rx_pl_len;  uint8_t rx_pl_n;
+    int8_t   rx_last_rssi;  uint8_t rx_last_rate;
+    uint8_t lck_done, channel; uint8_t efuse_rf[24];
+    uint32_t rcr_live;
+    uint8_t  rx_phy[8], rx_phy_n;
+    uint8_t  ef_c1, ef_c3, ef_c9, ef_ca;
 } rtl8723de_diag_t;
 
 int rtl8723de_get_diagnostics(rtl8723de_diag_t *out);
