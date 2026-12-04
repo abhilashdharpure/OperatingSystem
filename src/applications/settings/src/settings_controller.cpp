@@ -34,9 +34,19 @@ SettingsController::SettingsController(slint::ComponentHandle<SettingsWindow> ui
         }
     });
 
+    s.on_wifi_connect([this](slint::SharedString bssid, slint::SharedString ssid, int ch, int sec, slint::SharedString pass) {
+        be_.wifi_connect(std::string(bssid), std::string(ssid), ch, sec, std::string(pass));
+        refresh_wifi_conn();
+    });
+    s.on_wifi_disconnect([this] { be_.wifi_disconnect(); refresh_wifi_conn(); });
+    s.on_wifi_rescan([this] { be_.wifi_scan(); refresh_wifi(); });
+
+    static slint::Timer conn_timer;                               // the kernel answers this read at once: no sweep
+    conn_timer.start(slint::TimerMode::Repeated, std::chrono::milliseconds(500), [this] { refresh_wifi_conn(); });
+
     refresh_display();
     refresh_network();
-    refresh_wifi();
+    // refresh_wifi();
     refresh_battery();
     refresh_about();
     timer_.start(slint::TimerMode::Repeated, std::chrono::seconds(5), [this] { refresh_battery(); });
@@ -101,6 +111,16 @@ void SettingsController::refresh_battery()
         s.set_power_info(to_model(rows));
     });
 }
+void SettingsController::refresh_wifi_conn()
+{
+    WifiConn c;
+    bool ok = be_.read_wifi_conn(c);
+    with_state([&](auto& st) {
+        st.set_wifi_conn_state(S(ok ? c.state : std::string("idle")));
+        st.set_wifi_conn_ssid(S(ok ? c.ssid : std::string()));
+        st.set_wifi_conn_text(S(ok ? c.text : std::string()));
+    });
+}
 
 void SettingsController::refresh_network()
 {
@@ -139,12 +159,18 @@ void SettingsController::refresh_wifi()
         rows.push_back({"State", w.state});
         rows.push_back({"Hardware address", w.mac});
     }
+
     static const char* const sec[] = { "Open", "WEP", "WPA", "WPA2", "WPA3" };
+    std::vector<WifiNet> nets;
     for (const auto& n : w.networks) {
+        if (!n.ssid[0]) continue;                                 // hidden networks cannot be joined yet
+        int sc = (n.security >= 0 && n.security <= 4) ? n.security : 0;
         char d[96];
-        int s = (n.security >= 0 && n.security <= 4) ? n.security : 0;
-        std::snprintf(d, sizeof d, "%d dBm, channel %d, %s", n.rssi, n.channel, sec[s]);
-        rows.push_back({n.ssid[0] ? n.ssid : "(hidden network)", d});
+        std::snprintf(d, sizeof d, "%d dBm, channel %d, %s", n.rssi, n.channel, sec[sc]);
+        WifiNet x;
+        x.ssid = S(n.ssid);  x.detail = S(d);  x.secure = sc != 0;
+        x.bssid = S(n.bssid); x.channel = n.channel; x.security = sc; x.rssi = n.rssi;
+        nets.push_back(x);
     }
 
 #ifndef SETTINGS_NO_WIFI_DIAG
@@ -155,12 +181,12 @@ void SettingsController::refresh_wifi()
     }
 #endif
 
-    with_state([&](auto& s) {
-        s.set_wifi_status(S(status));
-        s.set_wifi_info(to_model(rows));
+    with_state([&](auto& st) {
+        st.set_wifi_status(S(status));
+        st.set_wifi_info(to_model(rows));
+        st.set_wifi_nets(std::make_shared<slint::VectorModel<WifiNet>>(std::move(nets)));
     });
 }
-
 void SettingsController::refresh_about()
 {
     with_state([&](auto& s) { s.set_about_info(to_model(be_.read_about())); });

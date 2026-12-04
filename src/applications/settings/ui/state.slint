@@ -1,4 +1,5 @@
 export struct InfoLine { key: string, value: string }
+export struct WifiNet { ssid: string, detail: string, secure: bool, bssid: string, channel: int, security: int, rssi: int }
 
 export global SettingsState {
     in-out property <int> page: 0;      // 0 Display 1 Appearance 2 Sound 3 Network 4 Power 5 Input 6 About
@@ -28,6 +29,14 @@ export global SettingsState {
 
     in property <[string]> display-modes;
     in-out property <string> display-mode;
+
+    in property <[WifiNet]> wifi-nets;
+    in-out property <string> wifi-conn-state: "idle";
+    in-out property <string> wifi-conn-ssid;
+    in-out property <string> wifi-conn-text;
+    callback wifi-connect(string, string, int, int, string);   // bssid, ssid, channel, security, passphrase
+    callback wifi-disconnect();
+    callback wifi-rescan();
 
     callback setting-changed(string, string);     // key, value: one generic path to C++
     callback page-opened(int);

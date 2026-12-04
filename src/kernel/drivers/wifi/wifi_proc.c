@@ -10,6 +10,11 @@
 #include "wifi_driver.h"
 #include "rtl8723de.h"
 
+#include "wifi_conn.h"
+extern uint64_t pit_get_ticks(void);
+static uint64_t g_last_sweep_ms;
+static volatile int g_force_scan;
+
 // Maximum networks stored by the Wi-Fi manager.
 // #define WIFI_NETWORK_CACHE_SIZE 256
 #define WIFI_NETWORK_CACHE_SIZE 64
@@ -291,8 +296,26 @@ static size_t wifi_build_text(char *t, size_t cap)
     if (lv >= 1) msleep(100);
     rtl8723de_rx_peek(lv);
 
-    if (rtl8723de_rx_mode() >= 3) rtl8723de_scan_sweep();
-    else                          rtl8723de_rx_poll();
+    // if (rtl8723de_rx_mode() >= 3) rtl8723de_scan_sweep();
+    // else                          rtl8723de_rx_poll();
+
+
+    uint64_t now = pit_get_ticks();
+    if (wifi_conn_busy())
+    {
+        rtl8723de_rx_poll();                                   /* connecting or connected: stay on the AP's channel */
+    }
+    else if (rtl8723de_rx_mode() >= 3 && (g_force_scan || !g_last_sweep_ms || now - g_last_sweep_ms > 4000))
+    {
+        g_force_scan = 0;
+        rtl8723de_scan_sweep();
+        g_last_sweep_ms = pit_get_ticks();
+    }
+    else
+    {
+        rtl8723de_rx_poll();
+    }
+
 
     uint64_t fl = irq_save();                                 /* the receive path can publish from the timer interrupt */
     int n = wifi_get_networks(tmp, WIFI_NETWORK_CACHE_SIZE);
@@ -593,13 +616,102 @@ static struct file_operations wifi_fops =
     .read = wifi_read
 };
 
+static void wipe(void *p, size_t n) { volatile uint8_t *v = p; while (n--) *v++ = 0; }
+
+static int hexv(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static int parse_dec(const char *s) { int v = 0; while (*s >= '0' && *s <= '9') v = v * 10 + (*s++ - '0'); return v; }
+
+static int parse_hex(const char *s, uint8_t *out, size_t max)         /* "-" is the empty string; returns the byte count or -1 */
+{
+    if (s[0] == '-' && !s[1]) return 0;
+    size_t n = strlen(s);
+    if ((n & 1) || n / 2 > max) return -1;
+    for (size_t i = 0; i < n / 2; i++) {
+        int a = hexv(s[2 * i]), b = hexv(s[2 * i + 1]);
+        if (a < 0 || b < 0) return -1;
+        out[i] = (uint8_t)((a << 4) | b);
+    }
+    return (int)(n / 2);
+}
+
+static int parse_mac(const char *s, uint8_t *mac)
+{
+    if (strlen(s) != 17) return -1;
+    for (int i = 0; i < 6; i++) {
+        int a = hexv(s[i * 3]), b = hexv(s[i * 3 + 1]);
+        if (a < 0 || b < 0 || (i < 5 && s[i * 3 + 2] != ':')) return -1;
+        mac[i] = (uint8_t)((a << 4) | b);
+    }
+    return 0;
+}
+
+static int tokenize(char *s, char **tok, int max)
+{
+    int n = 0;
+    while (*s && n < max) {
+        while (*s == ' ' || *s == '\n' || *s == '\t' || *s == '\r') *s++ = 0;
+        if (!*s) break;
+        tok[n++] = s;
+        while (*s && *s != ' ' && *s != '\n' && *s != '\t' && *s != '\r') s++;
+    }
+    return n;
+}
+
+/* "connect <bssid> <channel> <security> <ssid-hex> <passphrase-hex>"; "-" stands for an empty string */
+static int do_connect(char **tok, int n)
+{
+    if (n != 6) return -1;
+    wifi_conn_req_t r;
+    memset(&r, 0, sizeof r);
+    if (parse_mac(tok[1], r.bssid) < 0) return -1;
+    r.channel  = (uint8_t)parse_dec(tok[2]);
+    r.security = (uint8_t)parse_dec(tok[3]);
+    int sl = parse_hex(tok[4], (uint8_t *)r.ssid, 32);
+    int pl = parse_hex(tok[5], (uint8_t *)r.pass, 63);
+    if (sl < 0 || pl < 0) { wipe(&r, sizeof r); return -1; }
+    r.ssid_len = (uint8_t)sl;
+    int rc = wifi_conn_connect(&r);
+    wipe(&r, sizeof r);
+    return rc;
+}
+
 static int wifi_ctl_write(struct file *f, const void *buf, size_t size)
 {
-    const char *s = buf;
-    if (size >= 3 && s[0] == 'o' && s[1] == 'f' && s[2] == 'f')
-        log_info("WIFI", "wifi_ctl: off -> %d", rtl8723de_mac_power_off());
+    static char s[320];
+    char *tok[8];
+    (void)f;
+    if (size == 0 || size >= sizeof s) return -1;
+    memcpy(s, buf, size);
+    s[size] = 0;
+    int n = tokenize(s, tok, 8);
+    if (n > 0) {
+        extern void rtl8723de_set_antenna_choice(int); extern void rtl8723de_rx_stats_reset(void);
+        if      (!strcmp(tok[0], "off"))                  log_info("WIFI", "wifi_ctl: off -> %d", rtl8723de_mac_power_off());
+        else if (!strcmp(tok[0], "ant") && n > 1)       { rtl8723de_set_antenna_choice(parse_dec(tok[1])); rtl8723de_rx_stats_reset(); }
+        else if (!strcmp(tok[0], "reset"))                rtl8723de_rx_stats_reset();
+        else if (!strcmp(tok[0], "scan"))                 g_force_scan = 1;
+        else if (!strcmp(tok[0], "connect"))              log_info("WIFI", "wifi_ctl: connect -> %d", do_connect(tok, n));
+        else if (!strcmp(tok[0], "disconnect"))           wifi_conn_disconnect();
+    }
+    wipe(s, sizeof s);                                    /* the buffer held a passphrase */
     return (int)size;
 }
+
+static int wifi_conn_read(struct file *f, void *buf, size_t size)
+{
+    static char t[256];
+    static size_t len;
+    if (f->position == 0) len = wifi_conn_text(t, sizeof t);
+    return text_read(f, buf, size, t, len);
+}
+static struct file_operations wifi_conn_fops = { .read = wifi_conn_read };
 static struct file_operations wifi_ctl_fops = { .write = wifi_ctl_write };
 
 /*
@@ -622,6 +734,9 @@ int wifi_proc_init(void)
     
     VFS_RegisterDevice("/proc/net/wifi_ctl", &wifi_ctl_fops, NULL);
     log_info("WIFI", "Registered /proc/net/wifi_ctl...");
+
+    VFS_RegisterDevice("/proc/net/wifi_conn", &wifi_conn_fops, NULL);
+    log_info("WIFI", "Registered /proc/net/wifi_conn...");
 
     /*
      * Initial discovery.

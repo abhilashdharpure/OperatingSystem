@@ -53,6 +53,15 @@ static int geti(const KV& m, const char* k, int def = 0)
     return it == m.end() ? def : std::atoi(it->second.c_str());
 }
 
+static bool write_ctl(const std::string& cmd)
+{
+    int fd = open("/proc/net/wifi_ctl", O_WRONLY);
+    if (fd < 0) return false;
+    ssize_t n = write(fd, cmd.data(), cmd.size());
+    close(fd);
+    return n == (ssize_t)cmd.size();
+}
+
 // ---- EDID (128-byte base block) ----
 struct Edid { bool ok = false; std::string name; int phys_w_mm = 0, phys_h_mm = 0, refresh_mhz = 0; };
 
@@ -90,6 +99,15 @@ static Edid parse_edid(const uint8_t* e, size_t n)
     r.ok = true;
     return r;
 }
+
+static std::string hex_encode(const std::string& s)
+{
+    static const char* d = "0123456789abcdef";
+    std::string o;
+    for (unsigned char c : s) { o += d[c >> 4]; o += d[c & 15]; }
+    return o.empty() ? "-" : o;                                  // "-" stands for an empty string
+}
+
 
 class KernelBackend : public ISettingsBackend {
 public:
@@ -287,6 +305,29 @@ public:
         return !rows.empty();
     }
 
+    bool read_wifi_conn(WifiConn& c) override
+    {
+        KV m = read_kv("/proc/net/wifi_conn");
+        if (m.empty()) return false;
+        c.state = m["CONN_STATE"]; c.ssid = m["CONN_SSID"]; c.text = m["CONN_TEXT"];
+        return true;
+    }
+
+    
+
+    bool wifi_connect(const std::string& bssid, const std::string& ssid, int channel, int security,
+                      const std::string& pass) override
+    {
+        char head[64];
+        std::snprintf(head, sizeof head, "connect %s %d %d ", bssid.c_str(), channel, security);
+        std::string cmd = std::string(head) + hex_encode(ssid) + " " + hex_encode(pass) + "\n";
+        bool ok = write_ctl(cmd);
+        std::fill(cmd.begin(), cmd.end(), '\0');                  // do not keep the passphrase around
+        return ok;
+    }
+
+    void wifi_disconnect() override { write_ctl("disconnect\n"); }
+    void wifi_scan() override       { write_ctl("scan\n"); }
 
     void apply(const std::string& key, const std::string& value) override
     {

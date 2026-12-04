@@ -408,6 +408,7 @@ void ps2_init()
     // __asm__ __volatile__("sti");
     log_info("PS/2", "After Enable interrupts..");
 
+    kp_led(false);
     log_info("PS/2", "Keyboard & Mouse initialization complete");
 }
 
