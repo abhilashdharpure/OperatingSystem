@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-#define WIFI_MAX_NETWORKS 16
+#define WIFI_MAX_NETWORKS 64
 #define WIFI_MAX_SSID_LEN 32
 #define WIFI_SSID_MAX_LEN 32
 

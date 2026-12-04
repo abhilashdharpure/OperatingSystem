@@ -469,6 +469,8 @@ int rtl8723de_init(void)
                 if (!cmdline_has("wifi_nopost2=1")) rtl8723de_phy_post2();
                 rtl8723de_lck();
                 rtl8723de_set_channel((uint8_t)cmdline_int("wifi_ch=", 6));
+                rtl8723de_set_antenna_choice(cmdline_int("wifi_ant=", 0));
+                rtl8723de_rx_stats_reset();
                 dg->bringup_done = 3;
             }
             if (st >= 4) { rtl8723de_set_bus_master(1); rtl8723de_rx_filter_enable(); dg->bringup_done = 4; }

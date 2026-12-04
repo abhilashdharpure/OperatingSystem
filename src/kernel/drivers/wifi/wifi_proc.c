@@ -12,7 +12,7 @@
 
 // Maximum networks stored by the Wi-Fi manager.
 // #define WIFI_NETWORK_CACHE_SIZE 256
-#define WIFI_NETWORK_CACHE_SIZE 20
+#define WIFI_NETWORK_CACHE_SIZE 64
 
 #define WIFI_PROC_BUFFER_SIZE 8192
 
@@ -265,29 +265,43 @@ static void wifi_append_network(char *buffer, size_t buffer_size, size_t *pos, c
     if (w > 0) { *pos += (size_t)w; if (*pos >= buffer_size) *pos = buffer_size - 1; }
 }
 
+extern void rtl8723de_scan_sweep(void);
 
-static int wifi_read(struct file *f, void *buf, size_t size)
+static inline uint64_t irq_save(void)
 {
-    static char t[2048];
+    uint64_t f;
+    __asm__ volatile("pushfq; popq %0; cli" : "=r"(f) :: "memory");
+    return f;
+}
+static inline void irq_restore(uint64_t f)
+{
+    if (f & 0x200) __asm__ volatile("sti" ::: "memory");
+}
+
+extern void rtl8723de_scan_sweep(void);
+
+/* Builds the text of /proc/net/wifi. Called once per read sequence; later chunks are served from the snapshot. */
+static size_t wifi_build_text(char *t, size_t cap)
+{
+    static wifi_network_t tmp[WIFI_NETWORK_CACHE_SIZE];       /* static: too big for the kernel stack */
     size_t pos = 0;
-    memset(t, 0, sizeof t);
+    memset(t, 0, cap);
 
     int lv = wifi_peek_level();
-    if (lv >= 1) msleep(100);                               /* level 1: the wait only, no hardware access */
+    if (lv >= 1) msleep(100);
     rtl8723de_rx_peek(lv);
-    if (rtl8723de_rx_mode())
-        for (int i = 0; i < 20; i++) { rtl8723de_rx_poll(); msleep(5); }
 
-    {
-        wifi_network_t tmp[WIFI_NETWORK_CACHE_SIZE];                      /* what the receive path published (wifi_scan.c) */
-        int n = wifi_get_networks(tmp, WIFI_NETWORK_CACHE_SIZE);
-        if (n > 0) wifi_update_network_cache(tmp, n);
-    }
+    if (rtl8723de_rx_mode() >= 3) rtl8723de_scan_sweep();
+    else                          rtl8723de_rx_poll();
 
+    uint64_t fl = irq_save();                                 /* the receive path can publish from the timer interrupt */
+    int n = wifi_get_networks(tmp, WIFI_NETWORK_CACHE_SIZE);
+    irq_restore(fl);
+    if (n > 0) wifi_update_network_cache(tmp, n);
 
     int count = wifi_get_network_count();
     if (count < 0) count = 0;
-    pos += ksnprintf(t + pos, sizeof(t) - pos, "STATUS=%s\nCOUNT=%d\n",
+    pos += ksnprintf(t + pos, cap - pos, "STATUS=%s\nCOUNT=%d\n",
                      wifi_is_ready() ? "READY" : "NOT_READY", count);
 
     rtl8723de_diag_t dg;
@@ -297,18 +311,26 @@ static int wifi_read(struct file *f, void *buf, size_t size)
                        : (dg.stage == 5)                  ? "Powered, no firmware"
                                                           : "Detected";
         char mac[18]; fmt_mac(mac, dg.mac);
-        pos += ksnprintf(t + pos, sizeof(t) - pos,
-                         "ADAPTER=Realtek RTL8723DE\nHW_STATE=%s\nHW_MAC=%s\nSCAN=%s\n", hw, mac, dg.rx_ready ? "passive" : "unsupported");
+        pos += ksnprintf(t + pos, cap - pos,
+                         "ADAPTER=Realtek RTL8723DE\nHW_STATE=%s\nHW_MAC=%s\nSCAN=%s\n",
+                         hw, mac, dg.rx_ready ? "passive" : "unsupported");
     }
 
-    for (int i = 0; i < count && pos < sizeof(t) - 80; i++) {
+    for (int i = 0; i < count && pos < cap - 80; i++) {
         wifi_network_t net;
         memset(&net, 0, sizeof net);
-        if (wifi_get_network(i, &net) == 0) wifi_append_network(t, sizeof t, &pos, &net);
+        if (wifi_get_network(i, &net) == 0) wifi_append_network(t, cap, &pos, &net);
     }
-    return text_read(f, buf, size, t, pos);
+    return pos;
 }
 
+static int wifi_read(struct file *f, void *buf, size_t size)
+{
+    static char t[6144];                                      /* about 70 bytes per network, 64 networks */
+    static size_t t_len;
+    if (f->position == 0) t_len = wifi_build_text(t, sizeof t);
+    return text_read(f, buf, size, t, t_len);
+}
 
 static void diag_put(char *buf, size_t size, size_t *pos, const char *name, const char *value)
 {
@@ -533,18 +555,32 @@ static void wifi_append_diagnostics(char *buffer, size_t buffer_size, size_t *po
         h[8 * 3] = 0;
         diag_put(buffer, buffer_size, pos, "RX_PHY_BYTES", h);
     }
+
+    diag_hex(buffer, buffer_size, pos, "ANT_SEL",  diag.ant_sel, 4);
+    diag_int(buffer, buffer_size, pos, "SWEEPS",   (int)diag.sweeps);
+    diag_int(buffer, buffer_size, pos, "RSSI_MAX", diag.rssi_max);
+    diag_int(buffer, buffer_size, pos, "RSSI_AVG", diag.rssi_n ? diag.rssi_sum / (int)diag.rssi_n : 0);
+    diag_int(buffer, buffer_size, pos, "RSSI_N",   (int)diag.rssi_n);
+    for (int c = 1; c <= 13; c++) {
+        char k[16];
+        ksnprintf(k, sizeof k, "FRAMES_CH_%d", c);
+        diag_int(buffer, buffer_size, pos, k, (int)diag.ch_frames[c]);
+    }
 }
 
 
 static int wifi_diag_read(struct file *f, void *buf, size_t size)
 {
-    rtl8723de_rx_peek(wifi_peek_level());
-
-    static char t[6144];
-    size_t pos = 0;
-    memset(t, 0, sizeof t);
-    wifi_append_diagnostics(t, sizeof t, &pos);
-    return text_read(f, buf, size, t, pos);
+    static char t[8192];
+    static size_t t_len;
+    if (f->position == 0) {
+        size_t pos = 0;
+        rtl8723de_rx_peek(wifi_peek_level());
+        memset(t, 0, sizeof t);
+        wifi_append_diagnostics(t, sizeof t, &pos);
+        t_len = pos;
+    }
+    return text_read(f, buf, size, t, t_len);
 }
 
 static struct file_operations wifi_diag_fops = { .read = wifi_diag_read };

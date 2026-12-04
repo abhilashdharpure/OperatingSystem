@@ -85,3 +85,4 @@ void rtl8723de_rx_peek(int level);
 int rtl8723de_phy_post2(void);
 void rtl8723de_lck(void);
 void rtl8723de_set_channel(uint8_t ch);
+void rtl8723de_scan_sweep(void);

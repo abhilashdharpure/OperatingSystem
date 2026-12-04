@@ -119,6 +119,9 @@ typedef struct
     uint32_t rcr_live;
     uint8_t  rx_phy[8], rx_phy_n;
     uint8_t  ef_c1, ef_c3, ef_c9, ef_ca;
+        uint16_t ant_sel;
+    uint32_t ch_frames[16], sweeps;
+    int32_t  rssi_sum;  uint32_t rssi_n;  int8_t rssi_max;
 } rtl8723de_diag_t;
 
 int rtl8723de_get_diagnostics(rtl8723de_diag_t *out);

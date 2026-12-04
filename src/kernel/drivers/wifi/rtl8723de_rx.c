@@ -156,6 +156,9 @@ static void rx_process(const uint8_t *b)
     if (((f[0] >> 2) & 3) == 0) d->rx_sub_cnt[f[0] >> 4]++;
     if (!d->rx_pl_n) { memcpy(d->rx_pl, f, 32); d->rx_pl_len = (uint16_t)len; d->rx_pl_n = 1; }
     d->rx_last_rssi = rssi;
+    d->ch_frames[cur_channel & 15]++;
+    d->rssi_sum += rssi; d->rssi_n++;
+    if (rssi > d->rssi_max) d->rssi_max = rssi;
     d->rx_last_rate = (uint8_t)(ld32(b + 12) & 0x7F);
     
     d->rx_mgmt++;

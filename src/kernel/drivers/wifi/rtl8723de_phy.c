@@ -25,12 +25,15 @@ rtl8723de_diag_t *rtl8723de_diag_ptr(void);
 #define REG_AFE_CTRL1     0x0024
 #define RF_SIPI_A         0x0840
 
+#define BB_SEL_BTG 0x0948                         /* confirm with: grep -n "define REG_BB_SEL_BTG" reg.h rtw8723x.h */
+
 static struct phy_drv_cond   g_cond;
 static struct phy_walk_stats g_stats;
 
 /* the four table writers (same behaviour as rtw88's rtw_phy_cfg_*) */
 void rtw_phy_cfg_mac(const struct rtw_table *t, u32 a, u32 d) { (void)t; rtl_w8(a, (uint8_t)d); }
 void rtw_phy_cfg_agc(const struct rtw_table *t, u32 a, u32 d) { (void)t; rtl_w32(a, d); }
+void rtl8723de_rx_poll(void);
 
 void rtw_phy_cfg_bb(const struct rtw_table *t, u32 a, u32 d)
 {
@@ -224,4 +227,40 @@ void rtl8723de_set_channel(uint8_t ch)               /* rtw8723d_set_channel for
 
     rtl8723de_rx_set_channel_hint(ch);
     rtl8723de_diag_ptr()->channel = ch;
+}
+
+
+void rtl8723de_scan_sweep(void)                     /* passive scan of channels 1..13 */
+{
+    rtl8723de_diag_ptr()->sweeps++;
+    for (uint8_t ch = 1; ch <= 13; ch++) {
+        rtl8723de_set_channel(ch);
+        msleep(3);                                    /* let the synthesizer settle */
+        for (int i = 0; i < 24; i++) { rtl8723de_rx_poll(); msleep(5); }    /* about 125 ms */
+    }
+}
+
+
+void rtl8723de_set_antenna_choice(int choice)     /* 0: derive from the eFuse like Linux, 1: 0x80, 2: 0x200, 3: 0x280, 4: 0x000 */
+{
+    rtl8723de_diag_t *d = rtl8723de_diag_ptr();
+    uint8_t bt = (d->ef_c3 == 0xFF) ? 0xBF : d->ef_c3;        /* Linux replaces 0xFF by "shared, main" */
+    int share = bt & 1, aux = (bt & 0x40) != 0;
+    uint16_t sel;
+    switch (choice) {
+    case 1:  sel = 0x80;  break;
+    case 2:  sel = 0x200; break;
+    case 3:  sel = 0x280; break;
+    case 4:  sel = 0x000; break;
+    default: sel = share ? (aux ? 0x80 : 0x200) : (aux ? 0x280 : 0x000); break;
+    }
+    rtl_w16(BB_SEL_BTG, sel);                                  /* low half only: the upper half (0x9900) stays */
+    d->ant_sel = rtl_r16(BB_SEL_BTG);
+}
+
+void rtl8723de_rx_stats_reset(void)
+{
+    rtl8723de_diag_t *d = rtl8723de_diag_ptr();
+    d->rssi_sum = 0; d->rssi_n = 0; d->rssi_max = -127;
+    for (int i = 0; i < 16; i++) d->ch_frames[i] = 0;
 }
