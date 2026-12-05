@@ -314,7 +314,7 @@ static int wifi_stage(void)          /* wifi_stage=0..7 on the kernel line; defa
         char k[] = "wifi_stage=0"; k[11] = (char)('0' + s);
         if (cmdline_has(k)) return s;
     }
-    return 3;
+    return 7;
 }
 
 int wifi_peek_level(void)             /* wifi_peek=0..4 on the kernel line; default 0 */
@@ -473,7 +473,7 @@ int rtl8723de_init(void)
                 rtl8723de_rx_stats_reset();
                 dg->bringup_done = 3;
             }
-            if (st >= 4) { rtl8723de_set_bus_master(1); rtl8723de_rx_filter_enable(); dg->bringup_done = 4; }
+            if (st >= 4) { rtl8723de_set_bus_master(1); rtl8723de_rx_filter_enable(); rtl8723de_tx_init(); dg->bringup_done = 4; }
             if (st >= 5) { rtl8723de_rx_enable_poll(st >= 7 ? 3 : (st >= 6 ? 2 : 1)); dg->bringup_done = (uint8_t)st; }
         }
     }

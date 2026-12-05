@@ -24,6 +24,8 @@ static int rsn_security(const uint8_t *p, size_t n)       /* body of the RSN ele
 
 int wifi_parse_mgmt_frame(const uint8_t *f, size_t len, int8_t rssi, uint8_t rx_channel, wifi_network_t *out)
 {
+    (void)rx_channel;
+
     if (!f || !out || len < 36) return 0;
     int type = (f[0] >> 2) & 3, subtype = f[0] >> 4;
     if (type != 0 || (subtype != 8 && subtype != 5)) return 0;     /* beacon or probe response only */
@@ -31,10 +33,11 @@ int wifi_parse_mgmt_frame(const uint8_t *f, size_t len, int8_t rssi, uint8_t rx_
     memset(out, 0, sizeof *out);
     memcpy(out->bssid, f + 16, 6);                                  /* address 3 */
     out->signal  = rssi;
-    out->channel = rx_channel;
+    out->channel = 0;
     int security = (f[34] & 0x10) ? WIFI_SECURITY_WEP : WIFI_SECURITY_OPEN;   /* capability: privacy bit */
 
     int have_rsn = 0, have_wpa = 0;
+    int have_ch = 0;
     for (size_t o = 36; o + 2 <= len; ) {
         uint8_t id = f[o], l = f[o + 1];
         if (o + 2 + l > len) break;
@@ -43,15 +46,27 @@ int wifi_parse_mgmt_frame(const uint8_t *f, size_t len, int8_t rssi, uint8_t rx_
             int blank = 1;
             for (int i = 0; i < l; i++) if (b[i]) blank = 0;
             if (!blank) { memcpy(out->ssid, b, l); out->ssid_len = l; }
-        } else if (id == 3 && l >= 1 && b[0] >= 1 && b[0] <= 14) {  /* DS parameter set: the AP's channel */
-            out->channel = b[0];
-        } else if (id == 48) {                                       /* RSN: WPA2 / WPA3 */
+        }
+        else if (id == 3 && l >= 1 && b[0] >= 1 && b[0] <= 14) {              /* DS parameter set */
+            out->channel = b[0]; have_ch = 1;
+        } 
+        else if (id == 61 && l >= 1 && b[0] >= 1 && b[0] <= 14 && !have_ch) /* HT operation: primary channel */
+        {
+            out->channel = b[0]; have_ch = 1;
+        }
+        else if (id == 48)
+        {                                       /* RSN: WPA2 / WPA3 */
             security = rsn_security(b, l); have_rsn = 1;
-        } else if (id == 221 && l >= 4 && b[0] == 0x00 && b[1] == 0x50 && b[2] == 0xF2 && b[3] == 1) {
+        }
+        else if (id == 221 && l >= 4 && b[0] == 0x00 && b[1] == 0x50 && b[2] == 0xF2 && b[3] == 1) {
             have_wpa = 1;                                            /* the older WPA vendor element */
         }
         o += 2 + l;
     }
+
+
+    if (!have_ch) return 0;
+
     if (!have_rsn && have_wpa) security = WIFI_SECURITY_WPA;
     out->security = security;
     return 1;

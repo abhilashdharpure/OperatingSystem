@@ -16,6 +16,7 @@ private:
     void apply_remote(const std::string&, const std::string&);
     static std::shared_ptr<slint::Model<InfoLine>> to_model(const std::vector<InfoRow>& rows);
     void refresh_wifi_conn();
+    void refresh_wifi_diag();
 
     template <class F> void with_state(F&& f) {
         if (auto ui = ui_.lock()) f((*ui)->global<SettingsState>());

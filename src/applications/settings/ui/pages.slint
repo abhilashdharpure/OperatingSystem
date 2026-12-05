@@ -100,15 +100,23 @@ component WifiRow inherits Rectangle {
 
 component PasswordField inherits Rectangle {
     in-out property <string> text <=> input.text;
+    in-out property <bool> reveal: true;              // visible for now, so you can check what you typed
     height: 34px; border-radius: 4px; background: #14202c;
     input := TextInput {
-        x: 8px; width: parent.width - 16px; height: parent.height;
-        input-type: InputType.password;
+        x: 8px; width: parent.width - 80px; height: parent.height;
+        input-type: root.reveal ? InputType.text : InputType.password;
         font-size: 14px; color: white; vertical-alignment: center;
     }
     Text {
         visible: input.text == "" && !input.has-focus;
         x: 8px; height: parent.height; text: "Password"; color: #6c7f92; font-size: 14px; vertical-alignment: center;
+    }
+    Rectangle {
+        x: parent.width - 66px; y: 4px; width: 60px; height: parent.height - 8px;
+        border-radius: 4px; background: eye.has-hover ? #2f4358 : #223142;
+        Text { text: root.reveal ? "Hide" : "Show"; color: white; font-size: 12px;
+               horizontal-alignment: center; vertical-alignment: center; }
+        eye := TouchArea { clicked => { root.reveal = !root.reveal; } }
     }
 }
 
@@ -136,14 +144,12 @@ component ConnectPanel inherits Rectangle {
                         SettingsState.wifi-disconnect();
                     } else {
                         SettingsState.wifi-connect(root.net.bssid, root.net.ssid, root.net.channel, root.net.security, pw.text);
-                        pw.text = "";
                     }
                 }
             }
         }
-        Text {
-            visible: root.is-this && SettingsState.wifi-conn-text != "";
-            text: SettingsState.wifi-conn-text; color: #8ea0b2; font-size: 12px; wrap: word-wrap;
+        if root.is-this && SettingsState.wifi-conn-text != "" : Text {
+            text: SettingsState.wifi-conn-text; color: #b7c6d4; font-size: 12px; wrap: word-wrap;
         }
     }
 }
@@ -151,6 +157,7 @@ component ConnectPanel inherits Rectangle {
 export component WifiPage inherits VerticalLayout {
     spacing: 6px; alignment: start;
     property <string> selected-bssid: "";
+    property <bool> show-diag: false;
     PageHeader { text: "Wi-Fi"; }
     SettingRow {
         label: "Wi-Fi";
@@ -163,9 +170,18 @@ export component WifiPage inherits VerticalLayout {
     HorizontalLayout {
         spacing: 8px; alignment: start; height: 34px;
         NavItem { width: 120px; label: "Scan again"; accent: Theme.accent-color; clicked => { SettingsState.wifi-rescan(); } }
+        NavItem {
+            width: 150px; accent: Theme.accent-color;
+            label: root.show-diag ? "Show networks" : "Show diagnostics";
+            clicked => {
+                root.show-diag = !root.show-diag;
+                if (root.show-diag) { SettingsState.wifi-diag-refresh(); }
+            }
+        }
+        if root.show-diag : NavItem { width: 100px; label: "Refresh"; accent: Theme.accent-color; clicked => { SettingsState.wifi-diag-refresh(); } }
     }
-    ScrollView {
-        height: 330px;
+    if !root.show-diag : ScrollView {
+        height: 280px;
         VerticalLayout {
             spacing: 2px;
             for n in SettingsState.wifi-nets : VerticalLayout {
@@ -179,7 +195,10 @@ export component WifiPage inherits VerticalLayout {
             }
         }
     }
-    InfoList { lines: SettingsState.wifi-info; }
+    if root.show-diag : Rectangle {
+        height: 280px; clip: true;
+        InfoList { width: parent.width; height: parent.height; lines: SettingsState.wifi-diag; }
+    }
 }
 
 export component DisplayPage inherits VerticalLayout {

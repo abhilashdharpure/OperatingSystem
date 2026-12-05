@@ -11,6 +11,7 @@
 #include "wifi.h"
 #include "wifi_driver.h"
 
+
 /* register map, from the pci.h printout */
 #define PCI_CTRL         0x300
 #define PCI_RST_TRXDMA   BIT(20)
@@ -27,6 +28,8 @@
 #define RX_BUF 4096
 #define TX_RING_ENTRIES 16
 
+uint8_t  *g_tx_mgmt_va;
+uint64_t  g_tx_mgmt_pa;
 
 extern uint64_t pit_get_ticks(void);
 uint8_t  rtl_r8(uint32_t);   void rtl_w8(uint32_t, uint8_t);
@@ -68,6 +71,7 @@ static void *dma_page(uint64_t *pa)
     return 0;
 }
 
+void *rtl8723de_dma_page(uint64_t *pa) { return dma_page(pa); }
 
 int rtl8723de_rx_rings_init(void)
 {
@@ -95,8 +99,11 @@ int rtl8723de_rx_rings_init(void)
     rtl_w32(PCI_TXBD_DESA_BCNQ, (uint32_t)pa);
     static const struct { uint16_t desa, num; } txq[] = {              /* MGMT, BK, BE, VI, VO, HI0 */
         { 0x310, 0x380 }, { 0x330, 0x38A }, { 0x328, 0x388 }, { 0x320, 0x386 }, { 0x318, 0x384 }, { 0x340, 0x38C } };
+
     for (unsigned i = 0; i < sizeof txq / sizeof txq[0]; i++) {
-        if (!dma_page(&pa)) { d->rx_rc = -1; return -1; }
+        void *v = dma_page(&pa);
+        if (!v) { d->rx_rc = -1; return -1; }
+        if (i == 0) { g_tx_mgmt_va = v; g_tx_mgmt_pa = pa; }          /* the first entry is the MGMT queue */
         rtl_w16(txq[i].num, TX_RING_ENTRIES);
         rtl_w32(txq[i].desa, (uint32_t)pa);
     }
@@ -139,7 +146,7 @@ static void rx_process(const uint8_t *b)
     uint32_t off = 24 + drv + shift;
     if (!len || off + len > RX_BUF) { d->rx_bad_len++; return; }
 
-        int8_t rssi = -100;
+    int8_t rssi = -100;
     if (physt) {
         const uint8_t *ps = b + 24 + shift;                              /* declare ps first */
         if (!d->rx_phy_n) { memcpy(d->rx_phy, ps, 8); d->rx_phy_n = 1; }
@@ -154,6 +161,11 @@ static void rx_process(const uint8_t *b)
     const uint8_t *f = b + off;
     d->rx_type_cnt[(f[0] >> 2) & 3]++;
     if (((f[0] >> 2) & 3) == 0) d->rx_sub_cnt[f[0] >> 4]++;
+
+    if (((f[0] >> 2) & 3) == 0 && (f[0] >> 4) == 5 && flen >= 24 && memcmp(f + 4, d->mac, 6) == 0)
+    {
+        d->rx_to_us++;
+    }                                                    /* a probe response sent to our own address */
     if (!d->rx_pl_n) { memcpy(d->rx_pl, f, 32); d->rx_pl_len = (uint16_t)len; d->rx_pl_n = 1; }
     d->rx_last_rssi = rssi;
     d->ch_frames[cur_channel & 15]++;
@@ -163,7 +175,11 @@ static void rx_process(const uint8_t *b)
     
     d->rx_mgmt++;
     wifi_network_t n;
+
     if (wifi_parse_mgmt_frame(b + off, flen, rssi, cur_channel, &n)) {
+        int dch = (int)n.channel - (int)cur_channel;
+        if (dch < 0) dch = -dch;
+        if (dch > 3) { d->rx_offchan++; return; }     /* leaked in from a far channel: its level here says nothing about the AP */
         d->rx_beacon++;
         if (wifi_publish_network(&n) == 0) d->rx_nets++;
     }

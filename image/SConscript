@@ -273,33 +273,18 @@ menuentry "NBOS x86_64 (RAM disk)" {
     module2 /boot/root.img root
     boot
 }
-menuentry "NBOS x86_64 (IDE disk)" {
-    multiboot2 /boot/kernel.elf
+menuentry "NBOS x86_64 (RAM disk + Wi-Fi)" {
+    multiboot2 /boot/kernel.elf wifi_poweron=3
+    module2 /boot/root.img root
     boot
 }
-menuentry "NBOS Wi-Fi bring-up, stage 3 (no DMA)" {
+menuentry "NBOS x86_64 (RAM disk + Wi-Fi, safe mode: no DMA)" {
     multiboot2 /boot/kernel.elf wifi_poweron=3 wifi_stage=3
     module2 /boot/root.img root
     boot
 }
-menuentry "NBOS Wi-Fi stage 4 (rings, see RX_HW_IDX)" {
-    multiboot2 /boot/kernel.elf wifi_poweron=3 wifi_stage=4 wifi_peek=4
-    module2 /boot/root.img root
-    boot
-}
-menuentry "NBOS Wi-Fi stage 5 (poll: read index)" {
-    multiboot2 /boot/kernel.elf wifi_poweron=3 wifi_stage=5
-    module2 /boot/root.img root
-    boot
-}
-menuentry "NBOS Wi-Fi stage 6 (poll: consume)" {
-    multiboot2 /boot/kernel.elf wifi_poweron=3 wifi_stage=6
-    module2 /boot/root.img root
-    boot
-}
-menuentry "NBOS Wi-Fi stage 7 (poll: parse)" {
-    multiboot2 /boot/kernel.elf wifi_poweron=3 wifi_stage=7 wifi_ch=11
-    module2 /boot/root.img root
+menuentry "NBOS x86_64 (IDE disk)" {
+    multiboot2 /boot/kernel.elf
     boot
 }
 

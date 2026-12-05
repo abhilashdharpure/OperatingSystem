@@ -176,6 +176,7 @@
 #define REG_DATA_SC		0x0483
 #define REG_WMAC_TRXPTCL_CTL	0x0668
 #define BIT_RFMOD		(BIT(7) | BIT(8))
+/* REG_MACID: NOT FOUND in rtw88 headers */
 enum rtw_dma_mapping {
 	RTW_DMA_MAPPING_EXTRA	= 0,
 	RTW_DMA_MAPPING_LOW	= 1,

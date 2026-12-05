@@ -589,6 +589,20 @@ static void wifi_append_diagnostics(char *buffer, size_t buffer_size, size_t *po
         ksnprintf(k, sizeof k, "FRAMES_CH_%d", c);
         diag_int(buffer, buffer_size, pos, k, (int)diag.ch_frames[c]);
     }
+
+    diag_int(buffer, buffer_size, pos, "TX_READY", diag.tx_ready);
+    diag_int(buffer, buffer_size, pos, "TX_SENT",  (int)diag.tx_sent);
+    diag_int(buffer, buffer_size, pos, "TX_FULL",  (int)diag.tx_full);
+    diag_hex(buffer, buffer_size, pos, "TX_IDX_RAW", diag.tx_idx_raw, 8);
+    diag_int(buffer, buffer_size, pos, "RX_PROBERESP_TO_US", (int)diag.rx_to_us);
+    {
+        char h[40 * 3 + 1];
+        for (int i = 0; i < 40; i++) { fmt_hex(h + i * 3, diag.tx_desc[i], 2); h[i * 3 + 2] = ' '; }
+        h[40 * 3] = 0;
+        diag_put(buffer, buffer_size, pos, "TX_DESC_BYTES", h);
+    }
+
+    diag_int(buffer, buffer_size, pos, "RX_OFFCHAN", (int)diag.rx_offchan);
 }
 
 
@@ -706,7 +720,7 @@ static int wifi_ctl_write(struct file *f, const void *buf, size_t size)
 
 static int wifi_conn_read(struct file *f, void *buf, size_t size)
 {
-    static char t[256];
+    static char t[400];
     static size_t len;
     if (f->position == 0) len = wifi_conn_text(t, sizeof t);
     return text_read(f, buf, size, t, len);

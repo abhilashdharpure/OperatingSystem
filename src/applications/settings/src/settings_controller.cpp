@@ -37,7 +37,9 @@ SettingsController::SettingsController(slint::ComponentHandle<SettingsWindow> ui
     s.on_wifi_connect([this](slint::SharedString bssid, slint::SharedString ssid, int ch, int sec, slint::SharedString pass) {
         be_.wifi_connect(std::string(bssid), std::string(ssid), ch, sec, std::string(pass));
         refresh_wifi_conn();
+        refresh_wifi_diag();                     // the kernel finished before write() returned
     });
+    s.on_wifi_diag_refresh([this] { refresh_wifi_diag(); });
     s.on_wifi_disconnect([this] { be_.wifi_disconnect(); refresh_wifi_conn(); });
     s.on_wifi_rescan([this] { be_.wifi_scan(); refresh_wifi(); });
 
@@ -122,6 +124,13 @@ void SettingsController::refresh_wifi_conn()
     });
 }
 
+void SettingsController::refresh_wifi_diag()
+{
+    std::vector<InfoRow> rows;
+    be_.read_wifi_diag(rows);
+    with_state([&](auto& st) { st.set_wifi_diag(to_model(rows)); });
+}
+
 void SettingsController::refresh_network()
 {
     with_state([&](auto& s) {
@@ -150,8 +159,10 @@ void SettingsController::refresh_wifi()
     std::string status;
     if (!ok || w.adapter.empty())     status = "No Wi-Fi adapter";
     else if (w.scan == "unsupported") status = w.adapter + ": " + w.state + ". Scanning is not available yet.";
-    else if (!w.networks.empty())     status = std::to_string(w.networks.size()) + " networks found";
-    else                              status = w.adapter + ": " + w.state;
+    else {
+        status = std::to_string(w.networks.size()) + " networks found  -  " + w.adapter;
+        if (!w.mac.empty()) status += "  " + w.mac;
+    }
 
     std::vector<InfoRow> rows;
     if (!w.adapter.empty()) {
@@ -172,14 +183,6 @@ void SettingsController::refresh_wifi()
         x.bssid = S(n.bssid); x.channel = n.channel; x.security = sc; x.rssi = n.rssi;
         nets.push_back(x);
     }
-
-#ifndef SETTINGS_NO_WIFI_DIAG
-    std::vector<InfoRow> diag;
-    if (be_.read_wifi_diag(diag)) {
-        rows.push_back({"--- Diagnostics ---", ""});
-        for (auto& r : diag) rows.push_back(r);
-    }
-#endif
 
     with_state([&](auto& st) {
         st.set_wifi_status(S(status));

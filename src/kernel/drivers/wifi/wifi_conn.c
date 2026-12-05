@@ -9,6 +9,7 @@
 #include "rtl8723de.h"
 
 extern uint64_t pit_get_ticks(void);
+extern int rtl8723de_probe_ap(const uint8_t *ssid, size_t sl, uint8_t ch);
 
 enum { ST_IDLE, ST_BUSY, ST_CONNECTED, ST_FAILED };
 
@@ -18,7 +19,7 @@ static struct {
     uint8_t bssid[6];
     uint8_t channel;
     uint8_t pmk[32];
-    char    text[120];
+    char    text[200];
 } g;
 
 static void wipe(void *p, size_t n) { volatile uint8_t *v = p; while (n--) *v++ = 0; }
@@ -73,7 +74,22 @@ int wifi_conn_connect(const wifi_conn_req_t *r)
 
     rtl8723de_set_channel(r->channel);
 
-    return fail("Key derived and channel set. The transmit path (authentication and association) is not implemented yet.");
+    int ans = rtl8723de_probe_ap(g.ssid, g.ssid_len, r->channel);
+
+    rtl8723de_diag_t dg;
+    memset(&dg, 0, sizeof dg);
+    rtl8723de_get_diagnostics(&dg);
+
+    const char *verdict =
+        ans == -1 ? "Transmit path not ready (boot with wifi_stage=4 or higher)." :
+        ans <  0  ? "Could not queue the probe request." :
+        ans == 0  ? "Nothing answered." :
+                    "The access point answered: transmit works. Authentication is not implemented yet.";
+    char m[190];
+    ksnprintf(m, sizeof m, "Channel %d. Sent %d, queue host %d / chip %d, full %d, answers %d. %s",
+              (int)r->channel, (int)dg.tx_sent, (int)(dg.tx_idx_raw & 0xFFF),
+              (int)((dg.tx_idx_raw >> 16) & 0xFFF), (int)dg.tx_full, ans < 0 ? 0 : ans, verdict);
+    return fail(m);
 }
 
 size_t wifi_conn_text(char *buf, size_t cap)

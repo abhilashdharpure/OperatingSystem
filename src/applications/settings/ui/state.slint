@@ -34,9 +34,12 @@ export global SettingsState {
     in-out property <string> wifi-conn-state: "idle";
     in-out property <string> wifi-conn-ssid;
     in-out property <string> wifi-conn-text;
+    in property <[InfoLine]> wifi-diag;
+
     callback wifi-connect(string, string, int, int, string);   // bssid, ssid, channel, security, passphrase
     callback wifi-disconnect();
     callback wifi-rescan();
+    callback wifi-diag-refresh();
 
     callback setting-changed(string, string);     // key, value: one generic path to C++
     callback page-opened(int);

@@ -86,3 +86,7 @@ int rtl8723de_phy_post2(void);
 void rtl8723de_lck(void);
 void rtl8723de_set_channel(uint8_t ch);
 void rtl8723de_scan_sweep(void);
+int   rtl8723de_tx_init(void);
+int   rtl8723de_tx_mgmt(const uint8_t *frame, size_t len, int rate);
+int   rtl8723de_probe_ap(const uint8_t *ssid, size_t sl, uint8_t ch);
+void *rtl8723de_dma_page(uint64_t *pa);

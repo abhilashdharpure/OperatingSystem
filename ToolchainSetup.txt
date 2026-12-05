@@ -711,3 +711,12 @@ meson setup build \
 ninja -C build
 
 DESTDIR=/home/abhilash/Project/OperatingSystem/sysroot ninja -C build install
+
+
+
+# For Wi-Fi driver setupnrun below command
+cd ~/Project/OSDev/OperatingSystem
+bash tools/wifi/gen_rtw_consts.sh
+grep -c "NOT FOUND" src/kernel/drivers/wifi/rtw_consts.h
+grep -n "define REG_MACID" src/kernel/drivers/wifi/rtw_consts.h
+
