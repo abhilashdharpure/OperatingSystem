@@ -288,61 +288,65 @@ extern void rtl8723de_scan_sweep(void);
 /* Builds the text of /proc/net/wifi. Called once per read sequence; later chunks are served from the snapshot. */
 static size_t wifi_build_text(char *t, size_t cap)
 {
-    static wifi_network_t tmp[WIFI_NETWORK_CACHE_SIZE];       /* static: too big for the kernel stack */
     size_t pos = 0;
-    memset(t, 0, cap);
 
-    int lv = wifi_peek_level();
-    if (lv >= 1) msleep(100);
-    rtl8723de_rx_peek(lv);
-
-    // if (rtl8723de_rx_mode() >= 3) rtl8723de_scan_sweep();
-    // else                          rtl8723de_rx_poll();
-
-
-    uint64_t now = pit_get_ticks();
-    if (wifi_conn_busy())
+    if (!wifi_conn_busy())
     {
-        rtl8723de_rx_poll();                                   /* connecting or connected: stay on the AP's channel */
-    }
-    else if (rtl8723de_rx_mode() >= 3 && (g_force_scan || !g_last_sweep_ms || now - g_last_sweep_ms > 4000))
-    {
-        g_force_scan = 0;
-        rtl8723de_scan_sweep();
-        g_last_sweep_ms = pit_get_ticks();
-    }
-    else
-    {
-        rtl8723de_rx_poll();
-    }
+        static wifi_network_t tmp[WIFI_NETWORK_CACHE_SIZE];       /* static: too big for the kernel stack */
+        memset(t, 0, cap);
+
+        int lv = wifi_peek_level();
+        if (lv >= 1) msleep(100);
+        rtl8723de_rx_peek(lv);
+
+        // if (rtl8723de_rx_mode() >= 3) rtl8723de_scan_sweep();
+        // else                          rtl8723de_rx_poll();
 
 
-    uint64_t fl = irq_save();                                 /* the receive path can publish from the timer interrupt */
-    int n = wifi_get_networks(tmp, WIFI_NETWORK_CACHE_SIZE);
-    irq_restore(fl);
-    if (n > 0) wifi_update_network_cache(tmp, n);
+        uint64_t now = pit_get_ticks();
+        if (wifi_conn_busy())
+        {
+            rtl8723de_rx_poll();                                   /* connecting or connected: stay on the AP's channel */
+        }
+        else if (rtl8723de_rx_mode() >= 3 && (g_force_scan || !g_last_sweep_ms || now - g_last_sweep_ms > 4000))
+        {
+            g_force_scan = 0;
+            rtl8723de_scan_sweep();
+            g_last_sweep_ms = pit_get_ticks();
+        }
+        else
+        {
+            rtl8723de_rx_poll();
+        }
 
-    int count = wifi_get_network_count();
-    if (count < 0) count = 0;
-    pos += ksnprintf(t + pos, cap - pos, "STATUS=%s\nCOUNT=%d\n",
-                     wifi_is_ready() ? "READY" : "NOT_READY", count);
 
-    rtl8723de_diag_t dg;
-    memset(&dg, 0, sizeof dg);
-    if (rtl8723de_get_diagnostics(&dg) == 0 && dg.pci_found) {
-        const char *hw = (dg.fw_rc == 0 && dg.stage == 5) ? "Firmware running"
-                       : (dg.stage == 5)                  ? "Powered, no firmware"
-                                                          : "Detected";
-        char mac[18]; fmt_mac(mac, dg.mac);
-        pos += ksnprintf(t + pos, cap - pos,
-                         "ADAPTER=Realtek RTL8723DE\nHW_STATE=%s\nHW_MAC=%s\nSCAN=%s\n",
-                         hw, mac, dg.rx_ready ? "passive" : "unsupported");
-    }
+        uint64_t fl = irq_save();                                 /* the receive path can publish from the timer interrupt */
+        int n = wifi_get_networks(tmp, WIFI_NETWORK_CACHE_SIZE);
+        irq_restore(fl);
+        if (n > 0) wifi_update_network_cache(tmp, n);
 
-    for (int i = 0; i < count && pos < cap - 80; i++) {
-        wifi_network_t net;
-        memset(&net, 0, sizeof net);
-        if (wifi_get_network(i, &net) == 0) wifi_append_network(t, cap, &pos, &net);
+        int count = wifi_get_network_count();
+        if (count < 0) count = 0;
+        pos += ksnprintf(t + pos, cap - pos, "STATUS=%s\nCOUNT=%d\n",
+                        wifi_is_ready() ? "READY" : "NOT_READY", count);
+
+        rtl8723de_diag_t dg;
+        memset(&dg, 0, sizeof dg);
+        if (rtl8723de_get_diagnostics(&dg) == 0 && dg.pci_found) {
+            const char *hw = (dg.fw_rc == 0 && dg.stage == 5) ? "Firmware running"
+                        : (dg.stage == 5)                  ? "Powered, no firmware"
+                                                            : "Detected";
+            char mac[18]; fmt_mac(mac, dg.mac);
+            pos += ksnprintf(t + pos, cap - pos,
+                            "ADAPTER=Realtek RTL8723DE\nHW_STATE=%s\nHW_MAC=%s\nSCAN=%s\n",
+                            hw, mac, dg.rx_ready ? "passive" : "unsupported");
+        }
+
+        for (int i = 0; i < count && pos < cap - 80; i++) {
+            wifi_network_t net;
+            memset(&net, 0, sizeof net);
+            if (wifi_get_network(i, &net) == 0) wifi_append_network(t, cap, &pos, &net);
+        }
     }
     return pos;
 }

@@ -12,6 +12,7 @@
 #include "wifi_driver.h"
 #include "wifi_assoc.h"
 #include "wifi_hs.h"
+#include "wifi_net.h"
 
 /* register map, from the pci.h printout */
 #define PCI_CTRL         0x300
@@ -191,7 +192,10 @@ static void rx_process(const uint8_t *b)
     {
         uint8_t t0 = b[off];
         if ((t0 & 0x0C) == 0x08)
+        {
             wifi_hs_rx_data(b + off, flen);
+            wifi_net_rx(b + off, flen);
+        }
         else if (t0 == 0xB0 || t0 == 0x10 || t0 == 0xC0 || t0 == 0xA0)
             wifi_assoc_rx(b + off, flen);
     }

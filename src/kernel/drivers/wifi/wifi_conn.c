@@ -9,6 +9,8 @@
 #include "rtl8723de.h"
 #include "wifi_assoc.h"
 #include "wifi_hs.h"
+#include "wifi_net.h"
+#include "wifi_ip.h"
 
 extern uint64_t pit_get_ticks(void);
 extern int rtl8723de_probe_ap(const uint8_t *ssid, size_t sl, uint8_t ch);
@@ -46,6 +48,7 @@ int wifi_conn_busy(void) { return g.state == ST_BUSY || g.state == ST_CONNECTED;
 
 void wifi_conn_disconnect(void)
 {
+    wifi_net_down();
     wipe(&g, sizeof g);
     g.state = ST_IDLE;
 }
@@ -112,9 +115,25 @@ int wifi_conn_connect(const wifi_conn_req_t *r)
     wifi_hs_result_t hr;
     wifi_hs_run(g.pmk, &hr);
     switch (hr.code) {
-    case 0:
-        ksnprintf(m, sizeof m, "Handshake complete: keys verified, so the password is right. Encryption and DHCP are not implemented yet.");
+        case 0: {
+        wifi_net_up(r->bssid, hr.tk);
+        wifi_ip_result_t ir;
+        wifi_ip_run(&ir);
+        int tx, ok, bad, grp;
+        wifi_net_stats(&tx, &ok, &bad, &grp);
+        switch (ir.code) {
+        case 0:  ksnprintf(m, sizeof m, "Connected. IP %d.%d.%d.%d, gateway %d.%d.%d.%d, ping %d ms.",
+                           ir.ip[0], ir.ip[1], ir.ip[2], ir.ip[3], ir.gw[0], ir.gw[1], ir.gw[2], ir.gw[3], ir.ping_ms); break;
+        case -1: ksnprintf(m, sizeof m, "Handshake done, no DHCP offer after %d discovers. Sent %d, rx ok %d, bad MIC %d, group frames ignored %d.",
+                           ir.discovers, tx, ok, bad, grp); break;
+        case -2: ksnprintf(m, sizeof m, "DHCP offer received but no ack. Rx ok %d, bad MIC %d.", ok, bad); break;
+        case -3: ksnprintf(m, sizeof m, "IP %d.%d.%d.%d bound, but the gateway did not answer ARP.",
+                           ir.ip[0], ir.ip[1], ir.ip[2], ir.ip[3]); break;
+        default: ksnprintf(m, sizeof m, "IP %d.%d.%d.%d bound, gateway found, but ping was not answered.",
+                           ir.ip[0], ir.ip[1], ir.ip[2], ir.ip[3]); break;
+        }
         set_text(m); g.state = ST_CONNECTED; return 0;
+    }
     case -1: {
         int dd, du, da, la, ld, lr;
         wifi_hs_stats(&dd, &du, &da);
