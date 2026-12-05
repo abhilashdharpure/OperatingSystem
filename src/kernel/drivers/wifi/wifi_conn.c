@@ -7,6 +7,8 @@
 #include "wifi_conn.h"
 #include "wifi_crypto.h"
 #include "rtl8723de.h"
+#include "wifi_assoc.h"
+#include "wifi_hs.h"
 
 extern uint64_t pit_get_ticks(void);
 extern int rtl8723de_probe_ap(const uint8_t *ssid, size_t sl, uint8_t ch);
@@ -80,16 +82,53 @@ int wifi_conn_connect(const wifi_conn_req_t *r)
     memset(&dg, 0, sizeof dg);
     rtl8723de_get_diagnostics(&dg);
 
-    const char *verdict =
-        ans == -1 ? "Transmit path not ready (boot with wifi_stage=4 or higher)." :
-        ans <  0  ? "Could not queue the probe request." :
-        ans == 0  ? "Nothing answered." :
-                    "The access point answered: transmit works. Authentication is not implemented yet.";
+    // const char *verdict =
+    //     ans == -1 ? "Transmit path not ready (boot with wifi_stage=4 or higher)." :
+    //     ans <  0  ? "Could not queue the probe request." :
+    //     ans == 0  ? "Nothing answered." :
+    //                 "The access point answered: transmit works. Authentication is not implemented yet.";
+    // char m[190];
+    // ksnprintf(m, sizeof m, "Channel %d. Sent %d, queue host %d / chip %d, full %d, answers %d. %s",
+    //           (int)r->channel, (int)dg.tx_sent, (int)(dg.tx_idx_raw & 0xFFF),
+    //           (int)((dg.tx_idx_raw >> 16) & 0xFFF), (int)dg.tx_full, ans < 0 ? 0 : ans, verdict);
+    // return fail(m);
+
+    if (ans <= 0) return fail("The access point did not answer the probe.");
+
+    wifi_hs_arm(r->bssid);                         /* start catching EAPOL before association completes */
+    wifi_assoc_result_t ar;
+    wifi_assoc_run(r->bssid, g.ssid, g.ssid_len, &ar);
     char m[190];
-    ksnprintf(m, sizeof m, "Channel %d. Sent %d, queue host %d / chip %d, full %d, answers %d. %s",
-              (int)r->channel, (int)dg.tx_sent, (int)(dg.tx_idx_raw & 0xFFF),
-              (int)((dg.tx_idx_raw >> 16) & 0xFFF), (int)dg.tx_full, ans < 0 ? 0 : ans, verdict);
-    return fail(m);
+    switch (ar.code) {
+    case 0: break;
+    case -2: ksnprintf(m, sizeof m, "No answer to authentication after %d tries.", ar.tries); return fail(m);
+    case -3: ksnprintf(m, sizeof m, "Authentication refused, status %d.", ar.status); return fail(m);
+    case -4: return fail("Authenticated, but no answer to association.");
+    case -5: ksnprintf(m, sizeof m, "Association refused, status %d.", ar.status); return fail(m);
+    case -6: ksnprintf(m, sizeof m, "The access point deauthenticated us, reason %d.", ar.status); return fail(m);
+    default: return fail("Could not send the frame.");
+    }
+
+    wifi_hs_result_t hr;
+    wifi_hs_run(g.pmk, &hr);
+    switch (hr.code) {
+    case 0:
+        ksnprintf(m, sizeof m, "Handshake complete: keys verified, so the password is right. Encryption and DHCP are not implemented yet.");
+        set_text(m); g.state = ST_CONNECTED; return 0;
+    case -1: {
+        int dd, du, da, la, ld, lr;
+        wifi_hs_stats(&dd, &du, &da);
+        wifi_assoc_stats(&la, &ld, &lr);
+        ksnprintf(m, sizeof m, "No handshake msg 1. Data frames seen %d (to us %d, from AP %d). Late assoc replies %d, deauth %d reason %d.",
+                  dd, du, da, la, ld, lr);
+        return fail(m);
+    }
+    case -2: ksnprintf(m, sizeof m, "Router sent message 1 (%d times), we replied %d times, no message 3. Wrong password, or our reply did not get through.", hr.msg1_seen, hr.msg2_sent); return fail(m);
+    case -3: return fail("Handshake message 3 failed the MIC check.");
+    case -5: return fail("Handshake message 3 was invalid.");
+    default: return fail("Could not transmit the handshake reply.");
+    }
+
 }
 
 size_t wifi_conn_text(char *buf, size_t cap)

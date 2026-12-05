@@ -10,7 +10,8 @@
 #include "rtw_consts.h"
 #include "wifi.h"
 #include "wifi_driver.h"
-
+#include "wifi_assoc.h"
+#include "wifi_hs.h"
 
 /* register map, from the pci.h printout */
 #define PCI_CTRL         0x300
@@ -175,6 +176,25 @@ static void rx_process(const uint8_t *b)
     
     d->rx_mgmt++;
     wifi_network_t n;
+
+    // uint8_t fc0 = b[off];
+    // if (fc0 == 0xB0 || fc0 == 0x10 || fc0 == 0xC0 || fc0 == 0xA0) {   /* auth, assoc resp, deauth, disassoc */
+    //     wifi_assoc_rx(b + off, flen);
+    //     return;
+    // }
+
+    // if ((fc0 & 0x0C) == 0x08) {                      /* data frames, including QoS data */
+    //     wifi_hs_rx_data(b + off, flen);
+    //     return;
+    // }
+
+    {
+        uint8_t t0 = b[off];
+        if ((t0 & 0x0C) == 0x08)
+            wifi_hs_rx_data(b + off, flen);
+        else if (t0 == 0xB0 || t0 == 0x10 || t0 == 0xC0 || t0 == 0xA0)
+            wifi_assoc_rx(b + off, flen);
+    }
 
     if (wifi_parse_mgmt_frame(b + off, flen, rssi, cur_channel, &n)) {
         int dch = (int)n.channel - (int)cur_channel;

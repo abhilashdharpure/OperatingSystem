@@ -20,7 +20,6 @@ extern uint8_t  *g_tx_mgmt_va;
 extern uint64_t  g_tx_mgmt_pa;
 
 #define TX_DESC_SZ      40            /* chip->tx_pkt_desc_sz: verify with the grep */
-#define TX_OLD_FB_LIMIT 0             /* set to 1 if the grep shows .old_datarate_fb_limit = true */
 #define TXBD_IDX_MGMT   0x3B0         /* RTK_PCI_TXBD_IDX_MGMTQ: low 12 bits host index, bits 27:16 hardware index */
 #define TX_RING_LEN     16            /* equals TX_RING_ENTRIES in rtl8723de_rx.c */
 #define SLOT_SZ         512

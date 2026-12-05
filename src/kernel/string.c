@@ -6,8 +6,14 @@
 #include <debug.h>
 
 
+volatile uint64_t g_mc_caller, g_mc_src, g_mc_n;
+
 void *memcpy(void *dst, const void *src, size_t num)
 {
+    g_mc_caller = (uint64_t)__builtin_return_address(0);
+    g_mc_src    = (uint64_t)src;
+    g_mc_n      = num;
+    /* ... existing body unchanged ... */
     uint8_t *d = (uint8_t *)dst;
     const uint8_t *s = (const uint8_t *)src;
 
