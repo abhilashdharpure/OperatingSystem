@@ -55,6 +55,7 @@ typedef struct
 void pci_debug_root(void);
 // void rtl8723de_pci_debug(void);
 int rtl8723de_init(void);
+int rtl8723de_radio_on(void);
 int rtl8723de_scan(void);
 
 int rtl8723de_connect(const char *ssid, const char *password);

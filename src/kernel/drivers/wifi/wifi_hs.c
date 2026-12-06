@@ -45,8 +45,8 @@ void wifi_hs_rx_data(const uint8_t *f, int len)
     if (memcmp(f + 10, s_bssid, 6) == 0) s_dbg_ap++;
     if (s_pending || len < 24 + 8 + 99) return;
 
-    if ((f[1] & 3) != 2) return;                               /* from the access point only */
-    if (memcmp(f + 4, s_mac, 6) || memcmp(f + 10, s_bssid, 6)) return;
+    // if ((f[1] & 3) != 2) return;                               /* from the access point only */
+    // if (memcmp(f + 4, s_mac, 6) || memcmp(f + 10, s_bssid, 6)) return;
     int hl = 24 + ((f[0] & 0x80) ? 2 : 0);                     /* QoS data has two more bytes */
     if (len < hl + 8 + 99 || memcmp(f + hl, llc, 8)) return;   /* EAPOL only */
     int el = len - hl - 8;

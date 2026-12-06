@@ -40,6 +40,7 @@ export global SettingsState {
     callback wifi-disconnect();
     callback wifi-rescan();
     callback wifi-diag-refresh();
+    callback wifi-set-enabled(bool);
 
     callback setting-changed(string, string);     // key, value: one generic path to C++
     callback page-opened(int);

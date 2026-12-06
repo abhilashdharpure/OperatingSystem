@@ -198,6 +198,8 @@ static void rx_process(const uint8_t *b)
         }
         else if (t0 == 0xB0 || t0 == 0x10 || t0 == 0xC0 || t0 == 0xA0)
             wifi_assoc_rx(b + off, flen);
+        else if (t0 == 0x80)
+            wifi_net_beacon(b + off, flen);
     }
 
     if (wifi_parse_mgmt_frame(b + off, flen, rssi, cur_channel, &n)) {

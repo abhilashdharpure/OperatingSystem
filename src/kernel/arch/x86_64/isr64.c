@@ -19,7 +19,6 @@ extern void boot_bits(int row, uint8_t v, uint32_t on);
 extern void panic(const char *msg);
 const void *g_crash_frame;
 extern volatile uint64_t g_mc_caller, g_mc_src, g_mc_n;
-static uint64_t snap_caller, snap_src, snap_n;
 
 static inline uint64_t read_cr2(void)
 {
@@ -39,9 +38,6 @@ void crash_screen_draw(const void *frame)
     for (int i = 0; i < 6; i++) boot_bits(6 + i, (uint8_t)(rip >> (8 * (5 - i))), 0x00FFFFFF);  /* white: RIP, 48 bits */
     for (int i = 0; i < 6; i++) boot_bits(13 + i, (uint8_t)(cr2 >> (8 * (5 - i))), 0x00FF00FF); /* magenta: CR2, 48 bits */
     boot_bits(20, (uint8_t)cs, 0x0000FF00);                                                     /* green: CS, should be 00001000 */
-    for (int j = 0; j < 4; j++) boot_bits(29 + j, (uint8_t)(snap_caller >> (8 * (3 - j))), 0x00FF8000);  /* orange: caller of memcpy, low 32 bits */
-    for (int j = 0; j < 2; j++) boot_bits(33 + j, (uint8_t)(snap_n      >> (8 * (1 - j))), 0x008080FF);  /* blue: copy length, 16 bits */
-    for (int j = 0; j < 3; j++) boot_bits(35 + j, (uint8_t)(snap_src    >> (8 * (2 - j))), 0x0080FF80);  /* green: source start, low 24 bits */
 }
 
 #define CRASH(msg) do { g_crash_frame = r; panic(msg); } while (0)    /* r is the handler's frame parameter */
@@ -83,7 +79,6 @@ void dump_iret_frame(uint64_t *sp)
 
 void x64_ISR_Handler(ISRFrame64* r)
 {
-    if (r->vector == 14) { snap_caller = g_mc_caller; snap_src = g_mc_src; snap_n = g_mc_n; }
     uint8_t vec = (uint8_t)r->vector;
     if (vec == 1)
     {

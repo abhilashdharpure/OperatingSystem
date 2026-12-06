@@ -164,7 +164,7 @@ export component WifiPage inherits VerticalLayout {
         hint: SettingsState.wifi-status;
         ToggleSwitch {
             checked: SettingsState.wifi-on;
-            toggled(v) => { SettingsState.wifi-on = v; SettingsState.setting-changed("wifi.enable", v ? "1" : "0"); }
+            toggled(v) => { SettingsState.wifi-on = v; SettingsState.wifi-set-enabled(v); }
         }
     }
     HorizontalLayout {
@@ -275,7 +275,7 @@ export component NetworkPage inherits VerticalLayout {
         hint: SettingsState.network-status;
         ToggleSwitch {
             checked: SettingsState.wifi-on;
-            toggled(v) => { SettingsState.wifi-on = v; SettingsState.setting-changed("network.wifi", v ? "1" : "0"); }
+            toggled(v) => { SettingsState.wifi-on = v; SettingsState.wifi-set-enabled(v); }
         }
     }
     InfoList { lines: SettingsState.network-info; }

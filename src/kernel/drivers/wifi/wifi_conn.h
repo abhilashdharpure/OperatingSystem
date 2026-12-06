@@ -15,3 +15,4 @@ int    wifi_conn_connect(const wifi_conn_req_t *r);
 void   wifi_conn_disconnect(void);
 int    wifi_conn_busy(void);                         /* connecting or connected: the scan sweep must not retune the radio */
 size_t wifi_conn_text(char *buf, size_t cap);        /* CONN_STATE / CONN_SSID / CONN_TEXT lines for /proc/net/wifi_conn */
+void wifi_conn_service(void);

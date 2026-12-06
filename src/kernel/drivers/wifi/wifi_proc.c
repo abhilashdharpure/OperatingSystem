@@ -34,6 +34,10 @@ extern int wifi_peek_level(void);
 wifi_network_t g_wifi_networks[WIFI_NETWORK_CACHE_SIZE];
 
 static int g_wifi_network_count = 0;
+static int g_radio_on = 1;
+extern int rtl8723de_radio_on(void);
+extern void wifi_conn_disconnect(void);
+
 void wifi_beacon_selftest(void);
 /*
  * Return number of cached networks.
@@ -93,7 +97,26 @@ static void wifi_update_network_cache(
 
     g_wifi_network_count = count;
 }
-
+int wifi_radio_set(int on)
+{
+    if (!on) {
+        if (!g_radio_on) return 0;
+        wifi_conn_disconnect();                       /* deauth, close the data filter, wipe keys */
+        rtl8723de_mac_power_off();
+        wifi_update_network_cache(NULL, 0);
+        g_wifi_driver_ready = 0;
+        g_radio_on = 0;
+        log_info("WIFI", "radio off");
+        return 0;
+    }
+    if (g_radio_on) return 0;
+    if (rtl8723de_radio_on() != 0) { log_error("WIFI", "radio on failed"); return -1; }
+    g_radio_on = 1;
+    g_wifi_driver_ready = 1;
+    g_last_sweep_ms = 0; g_force_scan = 1;            /* scan as soon as the page reads */
+    log_info("WIFI", "radio on");
+    return 0;
+}
 /*
  * Refresh Wi-Fi networks.
  *
@@ -285,30 +308,29 @@ static inline void irq_restore(uint64_t f)
 
 extern void rtl8723de_scan_sweep(void);
 
-/* Builds the text of /proc/net/wifi. Called once per read sequence; later chunks are served from the snapshot. */
 static size_t wifi_build_text(char *t, size_t cap)
 {
     size_t pos = 0;
 
-    if (!wifi_conn_busy())
+    wifi_conn_service();
+    memset(t, 0, cap);
+
+    pos += ksnprintf(t + pos, cap - pos, "RADIO=%d\n", g_radio_on);
+    if (!g_radio_on) {
+        pos += ksnprintf(t + pos, cap - pos, "STATUS=OFF\nCOUNT=0\n");
+        return pos;
+    }
+
+    if (!wifi_conn_busy())                                       /* refresh only when the radio is free */
     {
-        static wifi_network_t tmp[WIFI_NETWORK_CACHE_SIZE];       /* static: too big for the kernel stack */
-        memset(t, 0, cap);
+        static wifi_network_t tmp[WIFI_NETWORK_CACHE_SIZE];      /* static: too big for the kernel stack */
 
         int lv = wifi_peek_level();
         if (lv >= 1) msleep(100);
         rtl8723de_rx_peek(lv);
 
-        // if (rtl8723de_rx_mode() >= 3) rtl8723de_scan_sweep();
-        // else                          rtl8723de_rx_poll();
-
-
         uint64_t now = pit_get_ticks();
-        if (wifi_conn_busy())
-        {
-            rtl8723de_rx_poll();                                   /* connecting or connected: stay on the AP's channel */
-        }
-        else if (rtl8723de_rx_mode() >= 3 && (g_force_scan || !g_last_sweep_ms || now - g_last_sweep_ms > 4000))
+        if (rtl8723de_rx_mode() >= 3 && (g_force_scan || !g_last_sweep_ms || now - g_last_sweep_ms > 4000))
         {
             g_force_scan = 0;
             rtl8723de_scan_sweep();
@@ -319,38 +341,36 @@ static size_t wifi_build_text(char *t, size_t cap)
             rtl8723de_rx_poll();
         }
 
-
-        uint64_t fl = irq_save();                                 /* the receive path can publish from the timer interrupt */
+        uint64_t fl = irq_save();                                /* the receive path can publish from the timer interrupt */
         int n = wifi_get_networks(tmp, WIFI_NETWORK_CACHE_SIZE);
         irq_restore(fl);
         if (n > 0) wifi_update_network_cache(tmp, n);
+    }
 
-        int count = wifi_get_network_count();
-        if (count < 0) count = 0;
-        pos += ksnprintf(t + pos, cap - pos, "STATUS=%s\nCOUNT=%d\n",
-                        wifi_is_ready() ? "READY" : "NOT_READY", count);
+    int count = wifi_get_network_count();                        /* served from the cache, also while connected */
+    if (count < 0) count = 0;
+    pos += ksnprintf(t + pos, cap - pos, "STATUS=%s\nCOUNT=%d\n",
+                     wifi_is_ready() ? "READY" : "NOT_READY", count);
 
-        rtl8723de_diag_t dg;
-        memset(&dg, 0, sizeof dg);
-        if (rtl8723de_get_diagnostics(&dg) == 0 && dg.pci_found) {
-            const char *hw = (dg.fw_rc == 0 && dg.stage == 5) ? "Firmware running"
-                        : (dg.stage == 5)                  ? "Powered, no firmware"
-                                                            : "Detected";
-            char mac[18]; fmt_mac(mac, dg.mac);
-            pos += ksnprintf(t + pos, cap - pos,
-                            "ADAPTER=Realtek RTL8723DE\nHW_STATE=%s\nHW_MAC=%s\nSCAN=%s\n",
-                            hw, mac, dg.rx_ready ? "passive" : "unsupported");
-        }
+    rtl8723de_diag_t dg;
+    memset(&dg, 0, sizeof dg);
+    if (rtl8723de_get_diagnostics(&dg) == 0 && dg.pci_found) {
+        const char *hw = (dg.fw_rc == 0 && dg.stage == 5) ? "Firmware running"
+                       : (dg.stage == 5)                  ? "Powered, no firmware"
+                                                          : "Detected";
+        char mac[18]; fmt_mac(mac, dg.mac);
+        pos += ksnprintf(t + pos, cap - pos,
+                         "ADAPTER=Realtek RTL8723DE\nHW_STATE=%s\nHW_MAC=%s\nSCAN=%s\n",
+                         hw, mac, dg.rx_ready ? "passive" : "unsupported");
+    }
 
-        for (int i = 0; i < count && pos < cap - 80; i++) {
-            wifi_network_t net;
-            memset(&net, 0, sizeof net);
-            if (wifi_get_network(i, &net) == 0) wifi_append_network(t, cap, &pos, &net);
-        }
+    for (int i = 0; i < count && pos < cap - 80; i++) {
+        wifi_network_t net;
+        memset(&net, 0, sizeof net);
+        if (wifi_get_network(i, &net) == 0) wifi_append_network(t, cap, &pos, &net);
     }
     return pos;
 }
-
 static int wifi_read(struct file *f, void *buf, size_t size)
 {
     static char t[6144];                                      /* about 70 bytes per network, 64 networks */
@@ -616,7 +636,11 @@ static int wifi_diag_read(struct file *f, void *buf, size_t size)
     static size_t t_len;
     if (f->position == 0) {
         size_t pos = 0;
-        rtl8723de_rx_peek(wifi_peek_level());
+        
+        if (g_radio_on)
+        {
+            rtl8723de_rx_peek(wifi_peek_level());
+        }
         memset(t, 0, sizeof t);
         wifi_append_diagnostics(t, sizeof t, &pos);
         t_len = pos;
@@ -685,6 +709,9 @@ static int tokenize(char *s, char **tok, int max)
 /* "connect <bssid> <channel> <security> <ssid-hex> <passphrase-hex>"; "-" stands for an empty string */
 static int do_connect(char **tok, int n)
 {
+    if (!g_radio_on) return -1;
+
+
     if (n != 6) return -1;
     wifi_conn_req_t r;
     memset(&r, 0, sizeof r);
@@ -717,6 +744,7 @@ static int wifi_ctl_write(struct file *f, const void *buf, size_t size)
         else if (!strcmp(tok[0], "scan"))                 g_force_scan = 1;
         else if (!strcmp(tok[0], "connect"))              log_info("WIFI", "wifi_ctl: connect -> %d", do_connect(tok, n));
         else if (!strcmp(tok[0], "disconnect"))           wifi_conn_disconnect();
+        else if (!strcmp(tok[0], "radio") && n > 1)  log_info("WIFI", "wifi_ctl: radio -> %d", wifi_radio_set(parse_dec(tok[1])));
     }
     wipe(s, sizeof s);                                    /* the buffer held a passphrase */
     return (int)size;
@@ -726,7 +754,11 @@ static int wifi_conn_read(struct file *f, void *buf, size_t size)
 {
     static char t[400];
     static size_t len;
-    if (f->position == 0) len = wifi_conn_text(t, sizeof t);
+    if (f->position == 0)
+    {
+        wifi_conn_service();
+        len = wifi_conn_text(t, sizeof t);
+    }
     return text_read(f, buf, size, t, len);
 }
 static struct file_operations wifi_conn_fops = { .read = wifi_conn_read };

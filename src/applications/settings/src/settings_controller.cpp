@@ -43,6 +43,12 @@ SettingsController::SettingsController(slint::ComponentHandle<SettingsWindow> ui
     s.on_wifi_disconnect([this] { be_.wifi_disconnect(); refresh_wifi_conn(); });
     s.on_wifi_rescan([this] { be_.wifi_scan(); refresh_wifi(); });
 
+    s.on_wifi_set_enabled([this](bool on) {
+        be_.wifi_set_enabled(on);
+        refresh_wifi();
+        refresh_wifi_conn();
+    });
+
     static slint::Timer conn_timer;                               // the kernel answers this read at once: no sweep
     conn_timer.start(slint::TimerMode::Repeated, std::chrono::milliseconds(500), [this] { refresh_wifi_conn(); });
 
@@ -156,8 +162,10 @@ void SettingsController::refresh_wifi()
     std::sort(w.networks.begin(), w.networks.end(),
               [](const WifiNetwork& a, const WifiNetwork& b) { return a.rssi > b.rssi; });   // strongest first
 
+
     std::string status;
-    if (!ok || w.adapter.empty())     status = "No Wi-Fi adapter";
+    if (!ok || w.adapter.empty() && w.radio_on) status = "No Wi-Fi adapter";
+    else if (!w.radio_on)                       status = "Wi-Fi is off";
     else if (w.scan == "unsupported") status = w.adapter + ": " + w.state + ". Scanning is not available yet.";
     else {
         status = std::to_string(w.networks.size()) + " networks found  -  " + w.adapter;
@@ -188,6 +196,7 @@ void SettingsController::refresh_wifi()
         st.set_wifi_status(S(status));
         st.set_wifi_info(to_model(rows));
         st.set_wifi_nets(std::make_shared<slint::VectorModel<WifiNet>>(std::move(nets)));
+        st.set_wifi_on(w.radio_on);
     });
 }
 void SettingsController::refresh_about()

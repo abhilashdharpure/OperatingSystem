@@ -14,6 +14,7 @@
 
 extern uint64_t pit_get_ticks(void);
 extern int rtl8723de_probe_ap(const uint8_t *ssid, size_t sl, uint8_t ch);
+extern int rtl8723de_rx_filter_enable(void);
 
 enum { ST_IDLE, ST_BUSY, ST_CONNECTED, ST_FAILED };
 
@@ -48,9 +49,30 @@ int wifi_conn_busy(void) { return g.state == ST_BUSY || g.state == ST_CONNECTED;
 
 void wifi_conn_disconnect(void)
 {
-    wifi_net_down();
+    if (g.state == ST_CONNECTED) {
+        wifi_assoc_leave();
+        wifi_net_down();
+        rtl8723de_rx_filter_enable();          /* close the data filter again */
+    }
     wipe(&g, sizeof g);
     g.state = ST_IDLE;
+}
+
+void wifi_conn_service(void)
+{
+    if (g.state != ST_CONNECTED) return;
+    if (wifi_net_service()) return;
+    wifi_net_down();
+    wifi_assoc_release();
+    rtl8723de_rx_filter_enable();
+    fail("Connection lost: the router stopped answering or sent a deauthentication.");
+}
+
+static int fail_leave(const char *why)          /* for failures after the radio was armed or associated */
+{
+    wifi_assoc_leave();                          /* deauth, clear BSSID and link state */
+    rtl8723de_rx_filter_enable();                /* close the data filter */
+    return fail(why);
 }
 
 int wifi_conn_connect(const wifi_conn_req_t *r)
@@ -84,18 +106,6 @@ int wifi_conn_connect(const wifi_conn_req_t *r)
     rtl8723de_diag_t dg;
     memset(&dg, 0, sizeof dg);
     rtl8723de_get_diagnostics(&dg);
-
-    // const char *verdict =
-    //     ans == -1 ? "Transmit path not ready (boot with wifi_stage=4 or higher)." :
-    //     ans <  0  ? "Could not queue the probe request." :
-    //     ans == 0  ? "Nothing answered." :
-    //                 "The access point answered: transmit works. Authentication is not implemented yet.";
-    // char m[190];
-    // ksnprintf(m, sizeof m, "Channel %d. Sent %d, queue host %d / chip %d, full %d, answers %d. %s",
-    //           (int)r->channel, (int)dg.tx_sent, (int)(dg.tx_idx_raw & 0xFFF),
-    //           (int)((dg.tx_idx_raw >> 16) & 0xFFF), (int)dg.tx_full, ans < 0 ? 0 : ans, verdict);
-    // return fail(m);
-
     if (ans <= 0) return fail("The access point did not answer the probe.");
 
     wifi_hs_arm(r->bssid);                         /* start catching EAPOL before association completes */
@@ -106,31 +116,32 @@ int wifi_conn_connect(const wifi_conn_req_t *r)
     case 0: break;
     case -2: ksnprintf(m, sizeof m, "No answer to authentication after %d tries.", ar.tries); return fail(m);
     case -3: ksnprintf(m, sizeof m, "Authentication refused, status %d.", ar.status); return fail(m);
-    case -4: return fail("Authenticated, but no answer to association.");
-    case -5: ksnprintf(m, sizeof m, "Association refused, status %d.", ar.status); return fail(m);
-    case -6: ksnprintf(m, sizeof m, "The access point deauthenticated us, reason %d.", ar.status); return fail(m);
-    default: return fail("Could not send the frame.");
+    case -4: return fail_leave("Authenticated, but no answer to association.");
+    case -5: ksnprintf(m, sizeof m, "Association refused, status %d.", ar.status); return fail_leave(m);
+    case -6: ksnprintf(m, sizeof m, "The access point deauthenticated us, reason %d.", ar.status); return fail_leave(m);
+    default: return fail_leave("Could not send the frame.");
     }
 
     wifi_hs_result_t hr;
     wifi_hs_run(g.pmk, &hr);
     switch (hr.code) {
-        case 0: {
+    case 0: {
+        wifi_assoc_arm_link();
         wifi_net_up(r->bssid, hr.tk);
         wifi_ip_result_t ir;
         wifi_ip_run(&ir);
         int tx, ok, bad, grp;
         wifi_net_stats(&tx, &ok, &bad, &grp);
         switch (ir.code) {
-        case 0:  ksnprintf(m, sizeof m, "Connected. IP %d.%d.%d.%d, gateway %d.%d.%d.%d, ping %d ms.",
-                           ir.ip[0], ir.ip[1], ir.ip[2], ir.ip[3], ir.gw[0], ir.gw[1], ir.gw[2], ir.gw[3], ir.ping_ms); break;
-        case -1: ksnprintf(m, sizeof m, "Handshake done, no DHCP offer after %d discovers. Sent %d, rx ok %d, bad MIC %d, group frames ignored %d.",
-                           ir.discovers, tx, ok, bad, grp); break;
-        case -2: ksnprintf(m, sizeof m, "DHCP offer received but no ack. Rx ok %d, bad MIC %d.", ok, bad); break;
-        case -3: ksnprintf(m, sizeof m, "IP %d.%d.%d.%d bound, but the gateway did not answer ARP.",
-                           ir.ip[0], ir.ip[1], ir.ip[2], ir.ip[3]); break;
-        default: ksnprintf(m, sizeof m, "IP %d.%d.%d.%d bound, gateway found, but ping was not answered.",
-                           ir.ip[0], ir.ip[1], ir.ip[2], ir.ip[3]); break;
+            case 0:  ksnprintf(m, sizeof m, "Connected. IP %d.%d.%d.%d, gateway %d.%d.%d.%d, ping %d ms.",
+                            ir.ip[0], ir.ip[1], ir.ip[2], ir.ip[3], ir.gw[0], ir.gw[1], ir.gw[2], ir.gw[3], ir.ping_ms); break;
+            case -1: ksnprintf(m, sizeof m, "Handshake done, no DHCP offer after %d discovers. Sent %d, rx ok %d, bad MIC %d, group frames ignored %d.",
+                            ir.discovers, tx, ok, bad, grp); break;
+            case -2: ksnprintf(m, sizeof m, "DHCP offer received but no ack. Rx ok %d, bad MIC %d.", ok, bad); break;
+            case -3: ksnprintf(m, sizeof m, "IP %d.%d.%d.%d bound, but the gateway did not answer ARP.",
+                            ir.ip[0], ir.ip[1], ir.ip[2], ir.ip[3]); break;
+            default: ksnprintf(m, sizeof m, "IP %d.%d.%d.%d bound, gateway found, but ping was not answered.",
+                            ir.ip[0], ir.ip[1], ir.ip[2], ir.ip[3]); break;
         }
         set_text(m); g.state = ST_CONNECTED; return 0;
     }
@@ -140,12 +151,12 @@ int wifi_conn_connect(const wifi_conn_req_t *r)
         wifi_assoc_stats(&la, &ld, &lr);
         ksnprintf(m, sizeof m, "No handshake msg 1. Data frames seen %d (to us %d, from AP %d). Late assoc replies %d, deauth %d reason %d.",
                   dd, du, da, la, ld, lr);
-        return fail(m);
+        return fail_leave(m);
     }
-    case -2: ksnprintf(m, sizeof m, "Router sent message 1 (%d times), we replied %d times, no message 3. Wrong password, or our reply did not get through.", hr.msg1_seen, hr.msg2_sent); return fail(m);
-    case -3: return fail("Handshake message 3 failed the MIC check.");
-    case -5: return fail("Handshake message 3 was invalid.");
-    default: return fail("Could not transmit the handshake reply.");
+    case -2: ksnprintf(m, sizeof m, "Router sent message 1 (%d times), we replied %d times, no message 3. Wrong password, or our reply did not get through.", hr.msg1_seen, hr.msg2_sent); return fail_leave(m);
+    case -3: return fail_leave("Handshake message 3 failed the MIC check.");
+    case -5: return fail_leave("Handshake message 3 was invalid.");
+    default: return fail_leave("Could not transmit the handshake reply.");
     }
 
 }

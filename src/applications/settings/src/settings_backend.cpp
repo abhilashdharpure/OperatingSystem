@@ -287,6 +287,7 @@ public:
             else if (k == "HW_MAC")   info.mac = v;
             else if (k == "SCAN")     info.scan = v;
             else if (k == "NETWORK") { WifiNetwork n; if (ParseWifiNetwork(v, n)) info.networks.push_back(n); }
+            else if (k == "RADIO") info.radio_on = (v != "0");
         }
         return true;
     }
@@ -328,6 +329,8 @@ public:
 
     void wifi_disconnect() override { write_ctl("disconnect\n"); }
     void wifi_scan() override       { write_ctl("scan\n"); }
+
+    void wifi_set_enabled(bool on) override { write_ctl(on ? "radio 1\n" : "radio 0\n"); }
 
     void apply(const std::string& key, const std::string& value) override
     {

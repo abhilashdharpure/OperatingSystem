@@ -346,6 +346,55 @@ void rtl8723de_disable_aspm(void)
     pci_write32(d->bus, d->dev, d->fn, cap + 0x10, (uint16_t)lc & (uint16_t)~0x0103);   /* ASPM and clock PM off */
 }
 
+/* Power-on, firmware and MAC/PHY/RX/TX bring-up: the part of boot that must also run again after a radio-off. */
+static int rtl8723de_hw_bringup(void)
+{
+    int pw = -9;
+    if      (cmdline_has("wifi_poweron=2")) pw = rtl8723de_mac_power_on(1);
+    else if (cmdline_has("wifi_poweron=3")) {
+        rtl8723de_disable_aspm();          /* the endpoint's ASPM and clock PM off, as the BIOS value caused RxErr on this link */
+        msleep(20);
+        rtl8723de_pcie_phy_cfg();          /* Linux does this at probe, before any power-on */
+        pw = rtl8723de_mac_power_on(0);
+    }
+    else if (cmdline_has("wifi_poweron=1")) pw = rtl8723de_mac_power_on(0);
+    else log_info("RTL8723DE", "power-on skipped: boot the 'Wi-Fi power-on test' entry");
+
+    if (pw != 0) return -1;
+
+    rtl8723de_diag_t *dg = rtl8723de_diag_ptr();
+    int st = wifi_stage();
+    dg->stage_limit = (uint8_t)st;
+    dg->bringup_done = 0;
+    if (st >= 4) rtl8723de_rx_rings_init();            /* the chip must know where frames go before it can receive any */
+    rtl8723de_efuse_read();
+    if (rtl8723de_fw_download() != 0) return -2;
+
+    if (st >= 1) { rtl8723de_mac_init();        dg->bringup_done = 1; }
+    if (st >= 2) { rtl8723de_phy_tables_load(); dg->bringup_done = 2; }
+    if (st >= 3) {
+        rtl8723de_phy_post();
+        if (!cmdline_has("wifi_nopost2=1")) rtl8723de_phy_post2();
+        rtl8723de_lck();
+        rtl8723de_set_channel((uint8_t)cmdline_int("wifi_ch=", 6));
+        rtl8723de_set_antenna_choice(cmdline_int("wifi_ant=", 0));
+        rtl8723de_rx_stats_reset();
+        dg->bringup_done = 3;
+    }
+    if (st >= 4) { rtl8723de_set_bus_master(1); rtl8723de_rx_filter_enable(); rtl8723de_tx_init(); dg->bringup_done = 4; }
+    if (st >= 5) { rtl8723de_rx_enable_poll(st >= 7 ? 3 : (st >= 6 ? 2 : 1)); dg->bringup_done = (uint8_t)st; }
+    return 0;
+}
+
+int rtl8723de_radio_on(void)
+{
+    if (!g_rtl8723de.initialized) return -1;
+    rtl8723de_wake_to_d0();                             /* PCI power state back to D0 if the platform changed it */
+    int rc = rtl8723de_hw_bringup();
+    log_info("RTL8723DE", "radio on: bring-up returned %d (stage %u)", rc, (unsigned)rtl8723de_diag_ptr()->bringup_done);
+    return rc;
+}
+
 int rtl8723de_init(void)
 {
     rtl8723de_update_network_cache(NULL, 0);
@@ -435,48 +484,7 @@ int rtl8723de_init(void)
     rtl8723de_wake_to_d0();
     rtl8723de_probe_registers();
 
-    // int want = 0;
-    // for (int i = 0; g_cmdline[i]; i++) {                       /* search for "wifi_poweron=1" */
-    //     const char *k = "wifi_poweron=1"; int j = 0;
-    //     while (k[j] && g_cmdline[i + j] == k[j]) j++;
-    //     if (!k[j]) { want = 1; break; }
-    // }
-
-    int pw = -9;
-    if      (cmdline_has("wifi_poweron=2")) pw = rtl8723de_mac_power_on(1);
-    else if (cmdline_has("wifi_poweron=3")) {
-        rtl8723de_disable_aspm();          /* the endpoint's ASPM and clock PM off, as the BIOS value caused RxErr on this link */
-        msleep(20);
-        rtl8723de_pcie_phy_cfg();          /* Linux does this at probe, before any power-on */
-        pw = rtl8723de_mac_power_on(0);
-    }
-    else if (cmdline_has("wifi_poweron=1")) pw = rtl8723de_mac_power_on(0);
-
-    else log_info("RTL8723DE", "power-on skipped: boot the 'Wi-Fi power-on test' entry");
-
-    
-    if (pw == 0) {
-        rtl8723de_diag_t *dg = rtl8723de_diag_ptr();
-        int st = wifi_stage();
-        dg->stage_limit = (uint8_t)st;
-        if (st >= 4) rtl8723de_rx_rings_init();            /* the chip must know where frames go before it can receive any */
-        rtl8723de_efuse_read();
-        if (rtl8723de_fw_download() == 0) {
-            if (st >= 1) { rtl8723de_mac_init();        dg->bringup_done = 1; }
-            if (st >= 2) { rtl8723de_phy_tables_load(); dg->bringup_done = 2; }
-            if (st >= 3) {
-                rtl8723de_phy_post();
-                if (!cmdline_has("wifi_nopost2=1")) rtl8723de_phy_post2();
-                rtl8723de_lck();
-                rtl8723de_set_channel((uint8_t)cmdline_int("wifi_ch=", 6));
-                rtl8723de_set_antenna_choice(cmdline_int("wifi_ant=", 0));
-                rtl8723de_rx_stats_reset();
-                dg->bringup_done = 3;
-            }
-            if (st >= 4) { rtl8723de_set_bus_master(1); rtl8723de_rx_filter_enable(); rtl8723de_tx_init(); dg->bringup_done = 4; }
-            if (st >= 5) { rtl8723de_rx_enable_poll(st >= 7 ? 3 : (st >= 6 ? 2 : 1)); dg->bringup_done = (uint8_t)st; }
-        }
-    }
+    rtl8723de_hw_bringup();
 
     g_rtl8723de_diag.mmio_mapped = 1;
     g_rtl8723de_diag.mmio_virt = g_rtl8723de.mmio_base;

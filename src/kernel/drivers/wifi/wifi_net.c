@@ -4,8 +4,11 @@
 #include "rtl8723de.h"
 #include "debug.h"
 #include <string.h>
+#include "wifi_assoc.h"
 
 extern void msleep(uint32_t ms);
+extern uint64_t pit_get_ticks(void);
+
 void rtl8723de_rx_poll(void);
 rtl8723de_diag_t *rtl8723de_diag_ptr(void);
 
@@ -19,6 +22,24 @@ static wifi_eth_rx_fn s_rx;
 static uint8_t s_plain[1600];
 static uint8_t s_txplain[8 + MAX_PAYLOAD];
 static uint8_t s_txframe[24 + 8 + 8 + MAX_PAYLOAD + 8];
+static uint64_t s_last_beacon, s_last_service;
+
+void wifi_net_beacon(const uint8_t *f, int len)
+{
+    if (s_up && len >= 24 && !memcmp(f + 16, s_bssid, 6)) s_last_beacon = pit_get_ticks();
+}
+
+int wifi_net_service(void)
+{
+    if (!s_up) return 0;
+    uint64_t now = pit_get_ticks();
+    if (now - s_last_service > 2000) s_last_beacon = now;       /* nobody was polling: restart the watchdog */
+    s_last_service = now;
+    for (int i = 0; i < 4; i++) rtl8723de_rx_poll();            /* each call takes up to 16 frames */
+    now = pit_get_ticks();
+    if (wifi_assoc_link_lost() || now - s_last_beacon > 8000) return 0;
+    return 1;
+}
 
 void wifi_net_up(const uint8_t bssid[6], const uint8_t tk[16])
 {
@@ -26,6 +47,7 @@ void wifi_net_up(const uint8_t bssid[6], const uint8_t tk[16])
     memcpy(s_mac, rtl8723de_diag_ptr()->mac, 6);
     aes128_set_key(&s_key, tk);
     s_pn = 1; s_trim = 0; s_tx = s_ok = s_bad = s_group = s_logged = 0;
+    s_last_beacon = s_last_service = pit_get_ticks();
     s_up = 1;
 }
 

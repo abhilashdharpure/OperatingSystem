@@ -59,10 +59,27 @@ static int build_assoc(uint8_t *f, const uint8_t *ssid, int sl) {
 static int s_late_assoc, s_late_deauth, s_late_reason;
 void wifi_assoc_stats(int *a, int *d, int *r) { *a = s_late_assoc; *d = s_late_deauth; *r = s_late_reason; }
 
+int wifi_assoc_link_lost(void) { return s_late_deauth > 0; }
+
+void wifi_assoc_release(void)
+{
+    rtl_w32(0x618, 0); rtl_w32(0x61C, 0);
+    rtl_w32(0x100, rtl_r32(0x100) & ~0x30000u);                 /* network type back to "no link" */
+}
+
+void wifi_assoc_leave(void)
+{
+    uint8_t f[26];
+    hdr(f, 0xC0);                                               /* deauthentication */
+    f[24] = 3; f[25] = 0;                                       /* reason 3: station is leaving */
+    hw_tx(f, 26);
+    hw_rx_wait_ms(10);
+    wifi_assoc_release();
+}
 void wifi_assoc_rx(const uint8_t *f, int len)
 {
     if (len < 26) return;
-    if (memcmp(f + 4, s_mac, 6) || memcmp(f + 10, s_bssid, 6)) return;
+    if ((memcmp(f + 4, s_mac, 6) && !(f[4] & 1)) || memcmp(f + 10, s_bssid, 6)) return;
     uint8_t t = f[0];
     if (!s_wait) {                                           /* after the exchange: retransmissions or kicks */
         if (t == 0x10) s_late_assoc++;
@@ -73,7 +90,6 @@ void wifi_assoc_rx(const uint8_t *f, int len)
     {
         return;
     }
-    if (memcmp(f + 4, s_mac, 6) || memcmp(f + 10, s_bssid, 6)) return;
     if (t == 0xB0 && s_wait == 1) {                          /* authentication */
         if ((f[24] | f[25] << 8) == 0 && (f[26] | f[27] << 8) == 2) { s_status = f[28] | f[29] << 8; s_done = 1; }
     } else if (t == 0x10 && s_wait == 2) {                   /* association response */
@@ -95,8 +111,13 @@ static int exchange(int kind, const uint8_t *frame, int n, int tries, int *used)
     s_wait = 0;
     return s_done;
 }
-
-int wifi_assoc_run(const uint8_t bssid[6], const uint8_t *ssid, int sl, wifi_assoc_result_t *r) {
+void wifi_assoc_arm_link(void)
+{
+    s_late_assoc = s_late_deauth = s_late_reason = 0;   /* only deauths from now on count as link loss */
+}
+int wifi_assoc_run(const uint8_t bssid[6], const uint8_t *ssid, int sl, wifi_assoc_result_t *r)
+{
+    s_late_assoc = s_late_deauth = s_late_reason = 0;
     uint8_t f[160];
     memset(r, 0, sizeof *r);
     memcpy(s_bssid, bssid, 6); hw_mac(s_mac);
