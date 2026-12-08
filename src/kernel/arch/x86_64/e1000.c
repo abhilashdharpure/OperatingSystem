@@ -58,7 +58,7 @@ static void *dma_page(uint64_t *phys)          /* pmm pages are below 512 MiB, s
     return va;
 }
 
-dhcp_assign_ip(
+void dhcp_assign_ip(
     uint8_t ip[4],
     uint8_t gateway[4],
     uint8_t dns[4])
@@ -66,6 +66,29 @@ dhcp_assign_ip(
     memcpy(g_netdev.ip,      ip,      4);
     memcpy(g_netdev.gateway, gateway, 4);
     memcpy(g_netdev.dns,     dns,     4);
+}
+
+static void set_name(const char *s)
+{
+    int i = 0;
+    while (s[i] && i < 15) { g_netdev.name[i] = s[i]; i++; }
+    g_netdev.name[i] = 0;
+}
+
+void netdev_set(const char *name, const uint8_t *mac, const uint8_t *ip, const uint8_t *gw, const uint8_t *dns)
+{
+    set_name(name);
+    if (mac) memcpy(g_netdev.mac, mac, 6);
+    memcpy(g_netdev.ip, ip, 4);
+    memcpy(g_netdev.gateway, gw, 4);
+    memcpy(g_netdev.dns, dns, 4);
+    g_netdev.link_up = 1;
+}
+
+void netdev_clear(void)
+{
+    memset(g_netdev.ip, 0, 4); memset(g_netdev.gateway, 0, 4); memset(g_netdev.dns, 0, 4);
+    g_netdev.link_up = 0;
 }
 
 static int text_read(struct file *f, void *buf, size_t size, const char *txt, size_t len)
@@ -90,7 +113,7 @@ static int network_read(struct file *f,
         "MAC=%d:%d:%d:%d:%d:%d\n"
         "IP=%d.%d.%d.%d\n"
         "Gateway=%d.%d.%d.%d\n"
-        "Interface=%d.%d.%d.%d\n",
+        "Interface=%s\n" "DNS=%d.%d.%d.%d\n",
         g_netdev.mac[0],
         g_netdev.mac[1],
         g_netdev.mac[2],
@@ -107,6 +130,8 @@ static int network_read(struct file *f,
         g_netdev.gateway[1],
         g_netdev.gateway[2],
         g_netdev.gateway[3],
+
+        g_netdev.name,
 
         g_netdev.dns[0],
         g_netdev.dns[1],
@@ -127,7 +152,7 @@ static struct file_operations network_fops = { .read = network_read };
 int e1000_init(void)
 {
 
-
+    set_name("eth0");
     VFS_RegisterDevice("/proc/net/info", &network_fops, NULL);
 
     pci_dev_t d;

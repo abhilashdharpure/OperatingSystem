@@ -8,6 +8,7 @@
 
 extern void msleep(uint32_t ms);
 extern uint64_t pit_get_ticks(void);
+extern void wifi_lwip_poll(void); 
 
 void rtl8723de_rx_poll(void);
 rtl8723de_diag_t *rtl8723de_diag_ptr(void);
@@ -35,7 +36,12 @@ int wifi_net_service(void)
     uint64_t now = pit_get_ticks();
     if (now - s_last_service > 2000) s_last_beacon = now;       /* nobody was polling: restart the watchdog */
     s_last_service = now;
-    for (int i = 0; i < 4; i++) rtl8723de_rx_poll();            /* each call takes up to 16 frames */
+    for (int i = 0; i < 4; i++)
+    {
+        rtl8723de_rx_poll();            /* each call takes up to 16 frames */
+    }
+    
+    wifi_lwip_poll();
     now = pit_get_ticks();
     if (wifi_assoc_link_lost() || now - s_last_beacon > 8000) return 0;
     return 1;

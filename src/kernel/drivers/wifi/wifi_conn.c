@@ -15,6 +15,8 @@
 extern uint64_t pit_get_ticks(void);
 extern int rtl8723de_probe_ap(const uint8_t *ssid, size_t sl, uint8_t ch);
 extern int rtl8723de_rx_filter_enable(void);
+extern void netdev_set(const char *name, const uint8_t *mac, const uint8_t *ip, const uint8_t *gw, const uint8_t *dns);
+extern void netdev_clear(void);
 
 enum { ST_IDLE, ST_BUSY, ST_CONNECTED, ST_FAILED };
 
@@ -50,7 +52,9 @@ int wifi_conn_busy(void) { return g.state == ST_BUSY || g.state == ST_CONNECTED;
 void wifi_conn_disconnect(void)
 {
     if (g.state == ST_CONNECTED) {
+        netdev_clear();
         wifi_assoc_leave();
+        wifi_lwip_down();
         wifi_net_down();
         rtl8723de_rx_filter_enable();          /* close the data filter again */
     }
@@ -63,6 +67,7 @@ void wifi_conn_service(void)
     if (g.state != ST_CONNECTED) return;
     if (wifi_net_service()) return;
     wifi_net_down();
+    netdev_clear();
     wifi_assoc_release();
     rtl8723de_rx_filter_enable();
     fail("Connection lost: the router stopped answering or sent a deauthentication.");
@@ -130,11 +135,14 @@ int wifi_conn_connect(const wifi_conn_req_t *r)
         wifi_net_up(r->bssid, hr.tk);
         wifi_ip_result_t ir;
         wifi_ip_run(&ir);
+        wifi_lwip_up(ir.ip, ir.gw, ir.gw);
         int tx, ok, bad, grp;
         wifi_net_stats(&tx, &ok, &bad, &grp);
         switch (ir.code) {
-            case 0:  ksnprintf(m, sizeof m, "Connected. IP %d.%d.%d.%d, gateway %d.%d.%d.%d, ping %d ms.",
-                            ir.ip[0], ir.ip[1], ir.ip[2], ir.ip[3], ir.gw[0], ir.gw[1], ir.gw[2], ir.gw[3], ir.ping_ms); break;
+        case 0:  ksnprintf(m, sizeof m, "Connected. IP %d.%d.%d.%d, gateway %d.%d.%d.%d, ping %d ms.",
+                ir.ip[0], ir.ip[1], ir.ip[2], ir.ip[3], ir.gw[0], ir.gw[1], ir.gw[2], ir.gw[3], ir.ping_ms);
+                netdev_set("wlan0", wifi_net_mac(), ir.ip, ir.gw, ir.gw);
+         break;
             case -1: ksnprintf(m, sizeof m, "Handshake done, no DHCP offer after %d discovers. Sent %d, rx ok %d, bad MIC %d, group frames ignored %d.",
                             ir.discovers, tx, ok, bad, grp); break;
             case -2: ksnprintf(m, sizeof m, "DHCP offer received but no ack. Rx ok %d, bad MIC %d.", ok, bad); break;

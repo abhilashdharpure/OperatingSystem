@@ -23,6 +23,8 @@ env.Append(
         env['PROJECTDIR'].Dir('src/libs'),
         env['PROJECTDIR'].Dir('src/shared'),
         env['PROJECTDIR'].Dir('src/shared/drm/compat'),
+        env['PROJECTDIR'].Dir('third_party/lwip/src/include'),
+        env.Dir('.').srcnode().Dir('net/lwip_port'),
     ],
 )
 
@@ -87,6 +89,22 @@ for src in all_c_cpp:
 
 # Normal C objects
 c_objects = env.Object(other_c_cpp)
+
+# -------------------------------------------------------
+# lwIP: compiled from third_party, not duplicated into src/kernel
+# -------------------------------------------------------
+import glob
+lwip_src = env['PROJECTDIR'].Dir('third_party/lwip/src').abspath
+lwip_files = (glob.glob(lwip_src + '/core/*.c') +
+              glob.glob(lwip_src + '/core/ipv4/*.c') +
+              [lwip_src + '/netif/ethernet.c'])
+
+lwip_env = env.Clone()
+lwip_env.Append(CCFLAGS=['-w'])                     # third-party code: no warning noise, no -Werror trouble
+for f in lwip_files:
+    name = 'lwip_' + os.path.basename(f)[:-2] + '.o'
+    c_objects.append(lwip_env.Object(target=name, source=env.File(f)))
+
 
 # Special env for early_boot.c: no unwind tables
 if early_src is not None:
