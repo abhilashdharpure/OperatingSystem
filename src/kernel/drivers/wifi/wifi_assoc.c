@@ -14,12 +14,13 @@ static void hw_rx_wait_ms(int ms)          { for (int i = 0; i < ms / 2; i++) { 
 static void hw_mac(uint8_t m[6])           { memcpy(m, rtl8723de_diag_ptr()->mac, 6); }
 /* ------------------------------------------------------------------------ */
 
-static const uint8_t RSN_IE[22] = {
+static const uint8_t RSN_IE[26] = {
     0x30, 0x14, 0x01, 0x00,
     0x00, 0x0f, 0xac, 0x02,             /* group: TKIP (what the router advertises) */
     0x01, 0x00, 0x00, 0x0f, 0xac, 0x04, /* pairwise: CCMP */
     0x01, 0x00, 0x00, 0x0f, 0xac, 0x02, /* AKM: PSK */
-    0x00, 0x00                          /* RSN capabilities */
+    0x00, 0x00,                         /* RSN capabilities */
+    0x00, 0x0f, 0xac, 0x02,             /* group: TKIP (the router is in mixed mode) */
 };
 const uint8_t *wifi_assoc_rsn_ie(int *len) { *len = sizeof RSN_IE; return RSN_IE; }
 

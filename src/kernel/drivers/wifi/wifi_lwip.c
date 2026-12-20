@@ -40,7 +40,8 @@ static void on_rx(const uint8_t *src, uint16_t et, const uint8_t *pl, int len)
 {
     int nx = (s_rh + 1) % RQ;
     if (nx == s_rt || len > 1500) return;                          /* queue full: drop, TCP resends */
-    memcpy(s_rq[s_rh].d, wifi_net_mac(), 6);
+    // memcpy(s_rq[s_rh].d, wifi_net_mac(), 6);
+    memcpy(s_rq[s_rh].d, wifi_net_last_dst(), 6);
     memcpy(s_rq[s_rh].d + 6, src, 6);
     s_rq[s_rh].d[12] = (uint8_t)(et >> 8); s_rq[s_rh].d[13] = (uint8_t)et;
     memcpy(s_rq[s_rh].d + 14, pl, (size_t)len);

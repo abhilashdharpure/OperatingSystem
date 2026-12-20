@@ -14,3 +14,5 @@ const uint8_t *wifi_net_mac(void);
 void wifi_net_stats(int *tx, int *rx_ok, int *rx_bad, int *group);
 void wifi_net_beacon(const uint8_t *frame, int len);   /* beacon from the receive hook */
 int  wifi_net_service(void);                           /* poll once; returns 0 when the link is lost */
+void wifi_net_set_group(const uint8_t *kck, const uint8_t *kek, const uint8_t *gtk, int idx, int gl);
+const uint8_t *wifi_net_last_dst(void);

@@ -129,10 +129,15 @@ int wifi_conn_connect(const wifi_conn_req_t *r)
 
     wifi_hs_result_t hr;
     wifi_hs_run(g.pmk, &hr);
+
+    
     switch (hr.code) {
     case 0: {
         wifi_assoc_arm_link();
         wifi_net_up(r->bssid, hr.tk);
+        wifi_net_set_group(hr.kck, hr.kek, hr.has_gtk ? hr.gtk : NULL, hr.gtk_idx, hr.gtk_len);
+        //wifi_net_set_group(hr.kck, hr.kek, NULL, 0, 0);
+        if (!hr.has_gtk) log_info("WIFI", "no group key from the router");
         wifi_ip_result_t ir;
         wifi_ip_run(&ir);
         wifi_lwip_up(ir.ip, ir.gw, ir.gw);

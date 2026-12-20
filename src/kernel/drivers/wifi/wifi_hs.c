@@ -5,6 +5,7 @@
 #include <string.h>
 #include "debug.h"
 #include "wifi_crypto.h"
+#include "wifi_aes.h"
 
 extern void     msleep(uint32_t ms);
 extern uint64_t pit_get_ticks(void);
@@ -144,6 +145,22 @@ int wifi_hs_run(const uint8_t pmk[32], wifi_hs_result_t *r) {
             hmac(ptk, 16, tmp, n, mic);
             if (memcmp(mic, b + 81, 16))       { r->code = -3; break; }
             if (memcmp(b + 17, an, 32) || memcmp(b + 9, rc1, 8) <= 0) { r->code = -5; break; }
+
+
+            memcpy(r->kck, ptk, 16); memcpy(r->kek, ptk + 16, 16);
+            r->has_gtk = 0;
+            if (ki & 0x1000) {                                          /* encrypted key data: RSN IE plus GTK, AES-wrapped with the KEK */
+                int dl = b[97] << 8 | b[98];
+                uint8_t kd[160];
+                r->has_gtk = 0; r->gtk_len = 0;
+                if (dl >= 24 && (dl & 7) == 0 && dl - 8 <= (int)sizeof kd && 99 + dl <= n &&
+                    wifi_aes_unwrap(ptk + 16, b + 99, dl, kd) == 0)
+                {
+                    r->gtk_len = wifi_hs_find_gtk(kd, dl - 8, r->gtk, &r->gtk_idx);
+                }
+                r->has_gtk = r->gtk_len > 0;
+            }
+
             if (send_msg4(b, ptk) < 0)         { r->code = -4; break; }
             memcpy(r->tk, ptk + 32, 16);
             r->code = 0;
@@ -162,4 +179,20 @@ void wifi_hs_stats(int *data, int *to_us, int *from_ap)
     *data = s_dbg_data;
     *to_us = s_dbg_us;
     *from_ap = s_dbg_ap;
+}
+
+int wifi_hs_find_gtk(const uint8_t *kd, int kl, uint8_t gtk[32], int *idx)
+{
+    for (int p = 0; p + 2 <= kl; ) {
+        int t = kd[p], l = kd[p + 1];
+        if (t == 0) break;
+        if (p + 2 + l > kl) break;
+        if (t == 0xDD && (l == 22 || l == 38) && !memcmp(kd + p + 2, "\x00\x0f\xac\x01", 4)) {
+            *idx = kd[p + 6] & 3;
+            memcpy(gtk, kd + p + 8, (size_t)(l - 6));
+            return l - 6;                                         /* 16 = CCMP, 32 = TKIP */
+        }
+        p += 2 + l;
+    }
+    return 0;
 }

@@ -50,7 +50,7 @@ SettingsController::SettingsController(slint::ComponentHandle<SettingsWindow> ui
     });
 
     static slint::Timer conn_timer;                               // the kernel answers this read at once: no sweep
-    conn_timer.start(slint::TimerMode::Repeated, std::chrono::milliseconds(500), [this] { refresh_wifi_conn(); });
+    conn_timer.start(slint::TimerMode::Repeated, std::chrono::milliseconds(20), [this] { refresh_wifi_conn(); });
 
     refresh_display();
     refresh_network();
