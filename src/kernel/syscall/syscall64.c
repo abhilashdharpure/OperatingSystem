@@ -438,6 +438,14 @@ uint64_t do_syscall(uint64_t nr,
     case SYS_renameat:  return sys_renameat((int)a0, (const char *)a1, (int)a2, (const char *)a3);
     case SYS_renameat2: return sys_renameat2((int)a0, (const char *)a1, (int)a2, (const char *)a3, (unsigned)a4);
 
+
+    case SYS_sendto:       return sys_sendto(a0, a1, a2, a3, a4, a5);
+    case SYS_recvfrom:     return sys_recvfrom(a0, a1, a2, a3, a4, a5);
+    case SYS_shutdown:     return sys_shutdown(a0, a1);
+    case SYS_setsockopt:   return sys_setsockopt(a0, a1, a2, a3, a4);
+    case SYS_getsockname:  return sys_getsockname(a0, a1, a2);
+    case SYS_getpeername:  return sys_getpeername(a0, a1, a2);
+    case SYS_luma_resolve: return sys_luma_resolve_wrap(a0, a1);
     // case SYS_timerfd_create:
     //     return sys_timerfd_create((int)a0, (int)a1);
 

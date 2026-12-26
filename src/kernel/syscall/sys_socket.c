@@ -17,6 +17,15 @@
 
 extern struct file_operations unix_socket_fops;
 
+extern int inet_is_socket(struct file *f);
+extern int inet_connect(struct file *f, const void *a, int l);
+extern int inet_so_error(struct file *f);
+extern int inet_shutdown(struct file *f, int how);
+extern int inet_getsockname(struct file *f, void *out);
+extern int inet_getpeername(struct file *f, void *out);
+extern long sys_luma_resolve(const char *n, uint32_t *ip);
+extern int inet_attach(struct file *f);
+
 static unix_socket_t *g_unix_socks[MAX_UNIX_SOCKS];
 
 int unix_sock_write(struct file *f, const void *buf, size_t size)
@@ -407,6 +416,22 @@ uint64_t sys_socket(uint64_t domain, uint64_t type, uint64_t protocol)
 {
     (void)protocol;
 
+    if (domain == AF_INET) {
+        if ((type & 0xf) != 1) return (uint64_t)-EINVAL;
+        struct file *f = VFS_AllocFile();
+        if (!f) return (uint64_t)-EMFILE;
+        f->path = NULL; f->subpath = NULL; f->position = 0;
+        f->refcount = 1; f->socketpair_side = 0;
+        f->flags = (type & 0x800) ? O_NONBLOCK : 0;
+        int r = inet_attach(f);
+        if (r < 0) { f->fops->close(f); return (uint64_t)(int64_t)r; }
+        int fd = VFS_AllocFd();
+        if (fd < 0) { f->fops->close(f); return (uint64_t)(int64_t)fd; }
+        VFS_SetFd(fd, f);
+        return (uint64_t)fd;
+    }
+
+
     if (domain != AF_UNIX || type != SOCK_STREAM)
         return (uint64_t)-EINVAL;
 
@@ -501,6 +526,9 @@ uint64_t sys_connect(uint64_t fd, uint64_t addr_ptr, uint64_t addrlen)
     log_info("SYS_SOCKET", "sys_connect start fd = %ul addr_ptr = %ul addrlen = %ul",fd, addr_ptr, addrlen);
 
     struct file *f = VFS_GetFile((int)fd);
+    if (f && inet_is_socket(f))
+        return (uint64_t)(int64_t)inet_connect(f, (void *)(uintptr_t)addr_ptr, (int)addrlen);
+
     if (!f || f->fops != &unix_socket_fops)
         return (uint64_t)-EBADF;
 
@@ -668,7 +696,7 @@ uint64_t sys_getsockopt(uint64_t fd_arg,
                     if (len < sizeof(int))
                         return (uint64_t)-EINVAL;
 
-                    int err = 0;
+                    int err = inet_is_socket(f) ? inet_so_error(f) : 0;
 
                     memcpy((void *)(uintptr_t)optval_arg,
                            &err,
@@ -711,4 +739,64 @@ uint64_t sys_getsockopt(uint64_t fd_arg,
             return 0;
         }
     }
+}
+
+static struct file *inet_fd(uint64_t fd)
+{
+    struct file *f = VFS_GetFile((int)fd);
+    return (f && inet_is_socket(f)) ? f : NULL;
+}
+
+uint64_t sys_sendto(uint64_t fd, uint64_t buf, uint64_t len, uint64_t flags,
+                    uint64_t addr, uint64_t alen)
+{
+    (void)flags; (void)addr; (void)alen;
+    struct file *f = inet_fd(fd);
+    if (!f) return (uint64_t)-EBADF;
+    if (len > (1u << 20)) len = 1u << 20;
+    return (uint64_t)(int64_t)f->fops->write(f, (const void *)(uintptr_t)buf, (size_t)len);
+}
+
+uint64_t sys_recvfrom(uint64_t fd, uint64_t buf, uint64_t len, uint64_t flags,
+                      uint64_t addr, uint64_t alenp)
+{
+    (void)flags; (void)addr; (void)alenp;
+    struct file *f = inet_fd(fd);
+    if (!f) return (uint64_t)-EBADF;
+    if (len > (1u << 20)) len = 1u << 20;
+    return (uint64_t)(int64_t)f->fops->read(f, (void *)(uintptr_t)buf, (size_t)len);
+}
+
+uint64_t sys_shutdown(uint64_t fd, uint64_t how)
+{
+    struct file *f = inet_fd(fd);
+    if (!f) return (uint64_t)-EBADF;
+    return (uint64_t)(int64_t)inet_shutdown(f, (int)how);
+}
+
+uint64_t sys_setsockopt(uint64_t fd, uint64_t a, uint64_t b, uint64_t c, uint64_t d)
+{
+    (void)a; (void)b; (void)c; (void)d;
+    return VFS_GetFile((int)fd) ? 0 : (uint64_t)-EBADF;
+}
+
+static uint64_t inet_name(uint64_t fd, uint64_t addr, uint64_t alenp, int peer)
+{
+    struct file *f = inet_fd(fd);
+    if (!f) return (uint64_t)-EBADF;
+    uint8_t tmp[16];
+    int r = peer ? inet_getpeername(f, tmp) : inet_getsockname(f, tmp);
+    if (r < 0) return (uint64_t)(int64_t)r;
+    uint32_t *lp = (uint32_t *)(uintptr_t)alenp;
+    uint32_t n = lp ? *lp : 16; if (n > 16) n = 16;
+    memcpy((void *)(uintptr_t)addr, tmp, n);
+    if (lp) *lp = 16;
+    return 0;
+}
+uint64_t sys_getsockname(uint64_t fd, uint64_t a, uint64_t l) { return inet_name(fd, a, l, 0); }
+uint64_t sys_getpeername(uint64_t fd, uint64_t a, uint64_t l) { return inet_name(fd, a, l, 1); }
+
+uint64_t sys_luma_resolve_wrap(uint64_t name, uint64_t ip)
+{
+    return (uint64_t)sys_luma_resolve((const char *)(uintptr_t)name, (uint32_t *)(uintptr_t)ip);
 }

@@ -727,6 +727,8 @@ static int do_connect(char **tok, int n)
     return rc;
 }
 
+extern void wifi_http_request(const char *host, const char *path);
+
 static int wifi_ctl_write(struct file *f, const void *buf, size_t size)
 {
     static char s[320];
@@ -744,7 +746,10 @@ static int wifi_ctl_write(struct file *f, const void *buf, size_t size)
         else if (!strcmp(tok[0], "scan"))                 g_force_scan = 1;
         else if (!strcmp(tok[0], "connect"))              log_info("WIFI", "wifi_ctl: connect -> %d", do_connect(tok, n));
         else if (!strcmp(tok[0], "disconnect"))           wifi_conn_disconnect();
-        else if (!strcmp(tok[0], "radio") && n > 1)  log_info("WIFI", "wifi_ctl: radio -> %d", wifi_radio_set(parse_dec(tok[1])));
+        else if (!strcmp(tok[0], "radio") && n > 1)       log_info("WIFI", "wifi_ctl: radio -> %d", wifi_radio_set(parse_dec(tok[1])));
+        else if (!strcmp(tok[0], "fetch") && n > 1)     { wifi_http_request(tok[1], n > 2 ? tok[2] : "/");
+                                                          log_info("WIFI", "wifi_ctl: fetch %s", tok[1]); }
+        else if (!strcmp(tok[0], "poll"))                 wifi_conn_service();
     }
     wipe(s, sizeof s);                                    /* the buffer held a passphrase */
     return (int)size;

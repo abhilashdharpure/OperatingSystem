@@ -1073,8 +1073,6 @@ uint64_t sys_clock_gettime(uint64_t clk_id, uint64_t tp_user)
 
 uint64_t sys_nanosleep(uint64_t req_ptr, uint64_t rem_ptr)
 {
-    log_info("SYSCALL", "sys_nanosleep");
-
     (void)rem_ptr;
 
     const struct timespec *req = (const struct timespec *)req_ptr;
@@ -1096,8 +1094,8 @@ uint64_t sys_nanosleep(uint64_t req_ptr, uint64_t rem_ptr)
     uint64_t start  = pit_get_ticks();
     uint64_t target = start + ticks_to_sleep;
 
-    log_info("SYSCALL", "sys_nanosleep start=%llu target=%llu",
-             start, target);
+    // log_info("SYSCALL", "sys_nanosleep start=%llu target=%llu",
+    //          start, target);
 
     // Enable interrupts so PIT IRQ can fire
     while (pit_get_ticks() < target) {

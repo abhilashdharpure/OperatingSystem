@@ -80,6 +80,10 @@ void wifi_lwip_down(void) { netif_remove(&s_nif); s_rh = s_rt = 0; }
 
 void wifi_lwip_poll(void)                                          /* call often */
 {
+    static int once;
+    if (!once) { once = 1; log_info("LWIP", "poll running"); }
+    extern void wifi_http_pump(void);
+    wifi_http_pump();
     while (s_rt != s_rh) {
         struct pbuf *p = pbuf_alloc(PBUF_RAW, s_rq[s_rt].len, PBUF_POOL);
         if (p) { pbuf_take(p, s_rq[s_rt].d, s_rq[s_rt].len); if (s_nif.input(p, &s_nif) != ERR_OK) pbuf_free(p); }

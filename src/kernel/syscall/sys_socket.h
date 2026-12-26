@@ -18,3 +18,10 @@ uint64_t sys_getsockopt(uint64_t fd_arg,
                         uint64_t optname_arg,
                         uint64_t optval_arg,
                         uint64_t optlen_arg);
+uint64_t sys_sendto(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t sys_recvfrom(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t sys_shutdown(uint64_t, uint64_t);
+uint64_t sys_setsockopt(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t sys_getsockname(uint64_t, uint64_t, uint64_t);
+uint64_t sys_getpeername(uint64_t, uint64_t, uint64_t);
+uint64_t sys_luma_resolve_wrap(uint64_t, uint64_t);

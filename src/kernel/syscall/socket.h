@@ -3,6 +3,7 @@
 #include <types.h>
 
 #define AF_UNIX     1
+#define AF_INET     2
 #define SOCK_STREAM 1
 #define SOL_SOCKET  1
 #define SCM_RIGHTS  1

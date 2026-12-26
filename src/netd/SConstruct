@@ -1,0 +1,57 @@
+import os
+
+project_name = 'netd'
+build_dir    = 'build'
+
+workspace = os.path.expanduser('~/Project/OSDev/ToolchainWorkspace')
+prefix    = os.path.join(workspace, 'Install')
+sysroot   = os.path.join(workspace, 'Sysroot')
+
+cross = os.path.join(prefix, 'bin', 'x86_64-linux-musl-')
+
+env = Environment(
+    CC     = cross + 'gcc',
+    LINK   = cross + 'gcc',
+    AR     = cross + 'ar',
+    RANLIB = cross + 'ranlib',
+
+    CPPPATH = ['.', os.path.join(sysroot, 'usr/include')],
+    LIBPATH = [os.path.join(sysroot, 'usr/lib')],
+
+    CCFLAGS = [
+        '--sysroot=' + sysroot,
+        '-g', '-O2',
+        '-fno-pie', '-fno-stack-protector',
+        '-ffunction-sections', '-fdata-sections',
+    ],
+
+    LINKFLAGS = [
+        '--sysroot=' + sysroot,
+        '-static', '-no-pie',
+        '-Wl,-T,' + os.path.abspath('linker.ld'),
+        '-Wl,--gc-sections',
+        '-Wl,--eh-frame-hdr',
+        '-Wl,-z,max-page-size=0x1000',
+        '-Wl,-z,common-page-size=0x1000',
+        '-Wl,-z,norelro',
+        '-Wl,-z,noseparate-code',
+        '-Wl,--build-id=none',
+    ],
+
+    LIBS = ['c'],
+)
+
+objs = env.Object(Glob('*.c'))
+
+program = env.Program(
+    target = os.path.join(build_dir, project_name),
+    source = objs,
+)
+
+stripped = env.Command(
+    os.path.join(build_dir, project_name + '.stripped'),
+    program,
+    cross + 'strip -o $TARGET $SOURCE',
+)
+
+Default(program, stripped)

@@ -48,6 +48,10 @@ int main()
 {
     klog("[Userspace] init start\n");
 
+    long netd_pid = spawn_path("/bin/netd");
+    klog("spawned netd\n");
+    (void)netd_pid;
+
     long comp_pid = spawn_path("/bin/comp");
     klog("spawned compositor\n");
 

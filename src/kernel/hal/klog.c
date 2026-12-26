@@ -10,6 +10,10 @@ static volatile uint64_t klog_total;                   /* bytes ever written */
 
 void klog_putc(char c)                                 /* must never call a log function itself */
 {
+    static int esc;                                    /* 0 normal, 1 after ESC, 2 inside ESC [ ... */
+    if (esc == 1) { esc = (c == '[') ? 2 : 0; return; }
+    if (esc == 2) { if (c >= '@' && c <= '~') esc = 0; return; }
+    if (c == 0x1b) { esc = 1; return; }
     klog_buf[klog_total & (KLOG_SIZE - 1)] = c;
     klog_total++;
 }
@@ -45,4 +49,6 @@ static struct file_operations klog_fops = { .open = klog_open, .read = klog_read
 void klog_register(void)
 {
     VFS_RegisterDevice("/dev/kmsg", &klog_fops, NULL);
+    const char *hello = "klog ready\n";
+    for (const char *p = hello; *p; p++) klog_putc(*p);
 }

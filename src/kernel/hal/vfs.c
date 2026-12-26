@@ -6,7 +6,7 @@
 #include "fcntl.h"
 #include "errno.h"
 #include "kmalloc.h"
-
+#include "klog.h"
 
 #include "hal/process.h"
 extern Process *current_process;
@@ -41,7 +41,13 @@ int VFS_Write(fd_t file, uint8_t* data, size_t size)
 
     case VFS_FD_DEBUG:
         for (size_t i = 0; i < size; i++)
+        {
+            /* keep a copy for /dev/kmsg */
+            klog_putc((char)data[i]);
+
+            /* Keep is the Bochs/QEMU debug port 0xE9*/
             e9_putc(data[i]);
+        }
         return size;
 
     default:

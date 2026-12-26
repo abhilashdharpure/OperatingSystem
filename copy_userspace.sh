@@ -19,3 +19,7 @@ cp src/applications/editor/build/editor.stripped image/root/bin/editor
 cp src/applications/editor/build/editor.stripped build/x86_64_debug/root/bin/editor
 cp src/applications/terminal/build/terminal.stripped image/root/bin/terminal
 cp src/applications/terminal/build/terminal.stripped build/x86_64_debug/root/bin/terminal
+cp src/netd/build/netd.stripped image/root/bin/netd
+cp src/netd/build/netd.stripped build/x86_64_debug/root/bin/netd
+cp src/nettest/build/nettest.stripped image/root/bin/nettest
+cp src/nettest/build/nettest.stripped build/x86_64_debug/root/bin/nettest
