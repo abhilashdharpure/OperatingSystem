@@ -263,16 +263,11 @@ insmod search
 insmod search_label
 
 if search --no-floppy --label NBOS --set=nbdisk; then
-    set default=1            # an IDE disk labelled NBOS is attached: development mode
+    set default=2            # an IDE disk labelled NBOS is attached: development mode
 else
-    set default=0            # no disk: RAM disk (run.sh live, USB stick)
+    set default=0            # no disk: RAM disk + Wi-Fi (run.sh live, USB stick)
 fi
 
-menuentry "NBOS x86_64 (RAM disk)" {
-    multiboot2 /boot/kernel.elf
-    module2 /boot/root.img root
-    boot
-}
 menuentry "NBOS x86_64 (RAM disk + Wi-Fi)" {
     multiboot2 /boot/kernel.elf wifi_poweron=3
     module2 /boot/root.img root

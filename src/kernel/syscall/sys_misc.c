@@ -190,11 +190,48 @@ long sys_prlimit64(pid_t pid, int resource,
     return 0;
 }
 
+static int cpu_has_rdrand(void)
+{
+    uint32_t a = 1, b, c = 0, d;
+    __asm__ volatile("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+    return (c >> 30) & 1;
+}
+
+static int rdrand64(uint64_t *v)
+{
+    for (int i = 0; i < 10; i++) {
+        unsigned char ok;
+        __asm__ volatile("rdrand %0; setc %1" : "=r"(*v), "=qm"(ok) :: "cc");
+        if (ok) return 1;
+    }
+    return 0;
+}
+
+static uint64_t rdtsc64(void)
+{
+    uint32_t lo, hi;
+    __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
+    return ((uint64_t)hi << 32) | lo;
+}
+
 long sys_getrandom(void *buf, size_t len, unsigned int flags)
 {
-    // temporary: deterministic junk
+    (void)flags;
+    static int has = -1;
+    static uint64_t state;
+    if (has < 0) { has = cpu_has_rdrand(); state = rdtsc64() ^ 0x9E3779B97F4A7C15ULL; }
+
     uint8_t *p = buf;
-    for (size_t i = 0; i < len; i++) p[i] = 0x42;
+    size_t i = 0;
+    while (i < len) {
+        uint64_t v;
+        if (!(has && rdrand64(&v))) {          // fallback: NOT cryptographically strong
+            state ^= rdtsc64() + 0x9E3779B97F4A7C15ULL;
+            state ^= state << 13; state ^= state >> 7; state ^= state << 17;
+            v = state;
+        }
+        for (int k = 0; k < 8 && i < len; k++, i++) p[i] = (uint8_t)(v >> (8 * k));
+    }
     return (long)len;
 }
 
@@ -239,5 +276,32 @@ long sys_writev(int fd, const struct iovec *user_iov, int iovcnt)
             break;
     }
 
+    return total;
+}
+
+long sys_readv(int fd, const struct iovec *user_iov, int iovcnt)
+{
+    if (iovcnt <= 0 || iovcnt > 64)
+        return -EINVAL;
+
+    struct iovec kiov[64];
+    for (int i = 0; i < iovcnt; i++) {
+        if (copy_from_user(&kiov[i], &user_iov[i], sizeof(struct iovec)) != 0)
+            return -EFAULT;
+    }
+
+    long total = 0;
+    for (int i = 0; i < iovcnt; i++) {
+        if (!kiov[i].iov_base || kiov[i].iov_len == 0)
+            continue;
+
+        long n = sys_read(fd, kiov[i].iov_base, kiov[i].iov_len);
+        if (n < 0)
+            return (total > 0) ? total : n;
+
+        total += n;
+        if (n < (long)kiov[i].iov_len)
+            break;                      // short read: stop, as Linux does
+    }
     return total;
 }

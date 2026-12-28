@@ -17,6 +17,7 @@ enum {
     SYS_rt_sigaction    = 13,
     SYS_rt_sigprocmask  = 14,
     SYS_ioctl           = 16,
+    SYS_readv           = 19,
     SYS_writev          = 20,
     SYS_pipe            = 22,
     SYS_sched_yield     = 24,

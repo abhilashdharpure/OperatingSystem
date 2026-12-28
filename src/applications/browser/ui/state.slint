@@ -1,0 +1,15 @@
+export struct PageLine { text: string, kind: int }      // 0 text, 1 heading, 2 error/info
+
+// state.slint
+export global BrowserState {
+    in property <image> page;
+    in property <string> title: "Browser";
+    in property <string> status: "Ready";
+    in-out property <string> url: "";
+    in property <bool> can-back: false;
+    callback navigate(string);
+    callback back();
+    callback scroll-by(int);
+    callback click(int, int);
+    callback viewport(int, int);
+}

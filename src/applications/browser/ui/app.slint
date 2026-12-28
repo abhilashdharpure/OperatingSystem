@@ -1,0 +1,112 @@
+// app.slint
+import { TitleBar, WindowControl } from "title_bar.slint";
+import { BrowserState } from "state.slint";
+
+export { BrowserState, WindowControl }
+
+export component BrowserWindow inherits Window {
+    default-font-family: "DejaVu Sans Mono";
+    preferred-width: 820px;
+    preferred-height: 560px;
+    background: #ffffff;
+
+    property <int> vw: Math.round(pg.width / 1px);
+    property <int> vh: Math.round(pg.height / 1px);
+    changed vw => { BrowserState.viewport(vw, vh); }
+    changed vh => { BrowserState.viewport(vw, vh); }
+
+    init => { url.focus(); }
+
+    VerticalLayout {
+        TitleBar { title: BrowserState.title; }
+
+        Rectangle {
+            height: 38px;
+            background: #151c24;
+            HorizontalLayout {
+                padding: 6px;
+                spacing: 6px;
+                Rectangle {
+                    width: 40px;
+                    background: BrowserState.can-back ? #2f6feb : #3a424b;
+                    border-radius: 4px;
+                    Text { text: "<"; color: white; font-size: 16px;
+                           horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { clicked => { BrowserState.back(); } }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: #1f2933;
+                    border-radius: 4px;
+                    url := TextInput {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        font-size: 14px;
+                        color: white;
+                        single-line: true;
+                        vertical-alignment: center;
+                        text <=> BrowserState.url;
+                        accepted => { BrowserState.navigate(self.text); }
+                    }
+                }
+                Rectangle {
+                    width: 56px;
+                    background: #2f6feb;
+                    border-radius: 4px;
+                    Text { text: "Go"; color: white; font-size: 14px;
+                           horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { clicked => { BrowserState.navigate(url.text); } }
+                }
+            }
+        }
+
+        FocusScope {
+            vertical-stretch: 1;
+            forward-focus: url;
+            focus-on-click: false;
+            capture-key-pressed(e) => {
+                if (e.text == Key.UpArrow)   { BrowserState.scroll-by(-40); return accept; }
+                if (e.text == Key.DownArrow) { BrowserState.scroll-by(40);  return accept; }
+                if (e.text == Key.PageUp)    { BrowserState.scroll-by(-Math.round(pg.height / 1px * 0.9)); return accept; }
+                if (e.text == Key.PageDown)  { BrowserState.scroll-by(Math.round(pg.height / 1px * 0.9));  return accept; }
+                if (e.text == Key.Home)      { BrowserState.scroll-by(-1000000); return accept; }
+                if (e.text == Key.End)       { BrowserState.scroll-by(1000000);  return accept; }
+                return reject;
+            }
+
+            Rectangle {
+                background: #ffffff;
+                clip: true;
+                pg := Image {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: parent.height;
+                    source: BrowserState.page;
+                    image-fit: fill;
+                }
+                TouchArea {
+                    clicked => { BrowserState.click(Math.round(self.mouse-x / 1px), Math.round(self.mouse-y / 1px)); }
+                    scroll-event(e) => {
+                        BrowserState.scroll-by(Math.round(-e.delta-y / 1px));
+                        return accept;
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            height: 22px;
+            background: #151c24;
+            Text {
+                x: 8px;
+                width: parent.width - 16px;
+                text: BrowserState.status;
+                font-size: 12px;
+                color: #8b98a5;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}

@@ -23,3 +23,5 @@ cp src/netd/build/netd.stripped image/root/bin/netd
 cp src/netd/build/netd.stripped build/x86_64_debug/root/bin/netd
 cp src/nettest/build/nettest.stripped image/root/bin/nettest
 cp src/nettest/build/nettest.stripped build/x86_64_debug/root/bin/nettest
+cp src/applications/browser/build/browser.stripped image/root/bin/browser
+cp src/applications/browser/build/browser.stripped build/x86_64_debug/root/bin/browser

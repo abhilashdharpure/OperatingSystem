@@ -261,6 +261,28 @@ echo "Building and installing Weston..."
 
 echo
 
+echo "Building and installing mbed..."
+
+"$SCRIPT_DIR/Scripts/build_and_install_mbed.sh
+echo
+
+echo "Building and installing litehtml..."
+
+"$SCRIPT_DIR/Scripts/build_and_install_litehtmlsh
+echo
+
+
+echo "Download the helper files for browser app..."
+
+cd ~/Project/OSDev/OperatingSystem/src/applications/browser/src
+wget https://raw.githubusercontent.com/nothings/stb/master/stb_truetype.h
+wget https://raw.githubusercontent.com/nothings/stb/master/stb_image.h
+mkdir -p ../fonts
+cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf \
+   /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf \
+   /usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf \
+   /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf ../fonts/
+
 
 # ============================================================
 # Finished
