@@ -41,6 +41,22 @@ void crash_screen_draw(const void *frame)
 }
 
 #define CRASH(msg) do { g_crash_frame = r; panic(msg); } while (0)    /* r is the handler's frame parameter */
+extern int sys_exit(int code);        // use your real prototype
+
+static inline bool fault_from_user(const ISRFrame64 *r)
+{
+    return ((r->cpu.cs & 3) == 3) && current_process;
+}
+
+static void kill_faulting_process(const ISRFrame64 *r, const char *why)
+{
+    log_critical("FAULT", "%s in pid=%d: rip=0x%llx cs=0x%llx - killing process",
+                 why, (int)current_process->pid,
+                 (unsigned long long)r->cpu.rip, (unsigned long long)r->cpu.cs);
+    sys_exit(139);                    // same path as the exit syscall; should not return
+}
+
+#define CRASH_OR_KILL(msg) do { if (fault_from_user(r)) kill_faulting_process(r, msg); CRASH(msg); } while (0)
 
 void x64_ISR_InitializeGates();
 
@@ -222,7 +238,7 @@ void x64_ISR_Handler(ISRFrame64* r)
             dump_iret_frame(iret);
 
             // Panic to preserve logs
-            CRASH("#GP");
+            CRASH_OR_KILL("#GP");
         }
 
 
@@ -296,7 +312,7 @@ void x64_ISR_Handler(ISRFrame64* r)
                 if (cr2 < p->stack_guard_page || cr2 < p->stack_soft_limit_bottom) {
                     log_critical("PF", "stack overflow: cr2=0x%llx", cr2);
                     // TODO: send SIGSEGV / kill process
-                    CRASH("stack overflow");
+                    CRASH_OR_KILL("stack overflow");
                 }
             }
 
@@ -333,7 +349,7 @@ void x64_ISR_Handler(ISRFrame64* r)
             dbg_saved_rsp,
             dbg_saved_rflags);
 
-            CRASH("#PF");
+            CRASH_OR_KILL("#PF");
         }
 
 
@@ -347,7 +363,7 @@ void x64_ISR_Handler(ISRFrame64* r)
         );
 
 
-        CRASH("exception");
+        CRASH_OR_KILL("exception");
     }
 
     if (r->vector == 0x80) {

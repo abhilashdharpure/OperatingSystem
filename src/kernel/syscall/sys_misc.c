@@ -81,14 +81,12 @@ long sys_ioctl(uint64_t fd, uint64_t request, uint64_t arg)
             return 0;
         }
         
-        log_info("SYSCALL", "sys_ioctl 1");
         return -EBADF;
     }
 
     struct file *f = VFS_GetFile((int)fd);
     if (!f)
     {
-        log_info("SYSCALL", "sys_ioctl 2");
         return -EBADF;
     }
 
@@ -134,7 +132,6 @@ long sys_ioctl(uint64_t fd, uint64_t request, uint64_t arg)
                 copy_to_user(arg, &ws, sizeof(ws));
             }
 
-            log_info("SYSCALL", "sys_ioctl 3");
             return 0;
         }
 
@@ -146,7 +143,6 @@ long sys_ioctl(uint64_t fd, uint64_t request, uint64_t arg)
             int val = 0;
             if (copy_from_user(&val, (void *)arg, sizeof(int)) != 0)
             {
-                log_info("SYSCALL", "sys_ioctl 4");
                 return -EFAULT;
             }
 
@@ -155,7 +151,6 @@ long sys_ioctl(uint64_t fd, uint64_t request, uint64_t arg)
             else
                 f->flags &= ~O_NONBLOCK;
 
-            log_info("SYSCALL", "sys_ioctl 5");
             return 0;
         }
 
@@ -168,8 +163,6 @@ long sys_ioctl(uint64_t fd, uint64_t request, uint64_t arg)
 
             // If driver supports poll/read, you can improve this later
             copy_to_user(arg, &available, sizeof(int));
-
-            log_info("SYSCALL", "sys_ioctl 6");
             return 0;
         }
 

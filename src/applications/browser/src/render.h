@@ -14,6 +14,7 @@
 #include "luma_http.h"
 #include "url_util.h"
 #include <cerrno>
+#include <unordered_set>
 
 namespace lb {
 
@@ -147,6 +148,40 @@ struct Image {
     std::vector<uint8_t> rgba;
 };
 
+struct Resources {
+    struct Want { std::string url; bool is_css; };
+    std::unordered_map<std::string, std::string> css;
+    std::unordered_map<std::string, std::shared_ptr<Image>> img;
+    std::unordered_set<std::string> failed, requested;
+    std::vector<Want> wanted;                     // asked for by litehtml, not fetched yet
+    int ncss = 0, nimg = 0;
+    static constexpr int kMaxCss = 3, kMaxImg = 8;
+    size_t img_bytes = 0;
+    static constexpr size_t kMaxImgBytes = 8u << 20;
+
+    void want(const std::string &url, bool is_css)
+    {
+        if (failed.count(url) || requested.count(url)) return;
+        if (is_css ? ncss >= kMaxCss : nimg >= kMaxImg) return;
+        if (is_css) ++ncss; else ++nimg;
+        requested.insert(url);
+        wanted.push_back({ url, is_css });
+    }
+};
+
+static std::shared_ptr<Image> decode_image(const std::string &data)
+{
+    int w = 0, h = 0, n = 0;
+    unsigned char *d = stbi_load_from_memory((const stbi_uc *)data.data(), (int)data.size(), &w, &h, &n, 4);
+    if (!d) return nullptr;
+    if (w <= 0 || h <= 0 || (long)w * h > 1000000L) { stbi_image_free(d); return nullptr; }
+    auto im = std::make_shared<Image>();
+    im->w = w; im->h = h;
+    im->rgba.assign(d, d + (size_t)w * h * 4);
+    stbi_image_free(d);
+    return im;
+}
+
 static std::string lower_str(std::string s)
 {
     for (auto &c : s) if (c >= 'A' && c <= 'Z') c += 32;
@@ -159,7 +194,7 @@ public:
     int vw = 800, vh = 480;
     std::string page_url, base, title, pending_link;
 
-    explicit LumaContainer(FontBank *fb) : fonts_(fb) {}
+    LumaContainer(FontBank *fb, Resources *r) : fonts_(fb), res_(r) {}
 
     // ---- fonts
     litehtml::uint_ptr create_font(const litehtml::font_description &d, const litehtml::document *,
@@ -302,29 +337,14 @@ public:
     }
 
     // ---- images
-    litehtml::uint_ptr load_image(const std::string &src, const std::string &baseurl, bool) override
+        litehtml::uint_ptr load_image(const std::string &src, const std::string &baseurl, bool) override
     {
         std::string url = resolve_url(src, baseurl.empty() ? base : baseurl);
         if (url.empty()) return 0;
-        auto it = images_.find(url);
-        if (it != images_.end()) return (litehtml::uint_ptr)it->second.get();
-        if (nimg_++ >= kMaxImages) return 0;
-        HttpResponse r;
-        if (!luma::http_get(url, r) || r.status != 200) { images_[url] = nullptr; return 0; }
-        int w = 0, h = 0, n = 0;
-        unsigned char *d = stbi_load_from_memory((const stbi_uc *)r.body.data(), (int)r.body.size(), &w, &h, &n, 4);
-        if (!d || w <= 0 || h <= 0 || (long)w * h > 4000000L) {
-            if (d) stbi_image_free(d);
-            images_[url] = nullptr;
-            return 0;
-        }
-        auto im = std::make_unique<Image>();
-        im->w = w; im->h = h;
-        im->rgba.assign(d, d + (size_t)w * h * 4);
-        stbi_image_free(d);
-        Image *raw = im.get();
-        images_[url] = std::move(im);
-        return (litehtml::uint_ptr)raw;
+        auto it = res_->img.find(url);
+        if (it != res_->img.end()) return (litehtml::uint_ptr)it->second.get();
+        res_->want(url, false);        // fetched in the background, page re-renders when it arrives
+        return 0;
     }
 
     void get_image_size(litehtml::uint_ptr id, litehtml::size &sz) override
@@ -479,11 +499,10 @@ public:
     void import_css(std::string &text, const std::string &url, std::string &baseurl) override
     {
         std::string full = resolve_url(url, baseurl.empty() ? base : baseurl);
-        if (full.empty() || ncss_++ >= kMaxCss) return;
-        HttpResponse r;
-        if (!luma::http_get(full, r) || r.status != 200) return;
-        text = r.body;
-        baseurl = full;
+        if (full.empty()) return;
+        auto it = res_->css.find(full);
+        if (it != res_->css.end()) { text = it->second; baseurl = full; return; }
+        res_->want(full, true);
     }
 
     void get_viewport(litehtml::position &v) const override { v = litehtml::position(PX(0), PX(0), PX((float)vw), PX((float)vh)); }
@@ -500,12 +519,8 @@ public:
     void get_language(std::string &lang, std::string &culture) const override { lang = "en"; culture = ""; }
 
 private:
-    static constexpr int kMaxImages = 24, kMaxCss = 8;
-    // static constexpr int kMaxImages = 4, kMaxCss = 2;
-    // static constexpr int kMaxImages = 0, kMaxCss = 0;
     FontBank *fonts_;
-    std::unordered_map<std::string, std::unique_ptr<Image>> images_;
-    int nimg_ = 0, ncss_ = 0;
+    Resources *res_;
 };
 
 // ---------------------------------------------------------------- page view
@@ -532,19 +547,42 @@ public:
 
     bool load_html(const std::string &html, const std::string &url, std::string &err)
     {
-        page_.reset();                       // old document is destroyed before its container
         auto p = std::make_unique<Page>();
-        p->c = std::make_unique<LumaContainer>(&fonts_);
-        p->c->vw = w_; p->c->vh = h_;
+
+        std::string src = html;
+        const size_t kMaxHtml = 600 * 1024;
+        if (src.size() > kMaxHtml) {
+            src.resize(kMaxHtml);
+            size_t gt = src.rfind('>');
+            if (gt != std::string::npos) src.resize(gt + 1);   // cut at a tag boundary
+        }
+        p->html = src;                         // use src instead of html when you set p->html
+        page_.reset();
+        p->html = html;
+        p->c = std::make_unique<LumaContainer>(&fonts_, &p->res);
         p->c->page_url = url; p->c->base = url;
-        p->doc = litehtml::document::createFromString(html, p->c.get());
-        if (!p->doc) { err = "could not parse page"; return false; }
-        p->doc->render(PX((float)w_));
+        if (!build(*p, err)) return false;
         page_ = std::move(p);
         scroll_ = 0;
         update_height();
         return true;
     }
+
+    bool rerender(std::string &err)          // same page, after new CSS/images arrived
+    {
+        if (!page_) return false;
+        if (!build(*page_, err)) return false;
+        update_height();
+        return true;
+    }
+
+    std::vector<Resources::Want> take_wanted()
+    {
+        std::vector<Resources::Want> v;
+        if (page_) v.swap(page_->res.wanted);
+        return v;
+    }
+    Resources *resources() { return page_ ? &page_->res : nullptr; }
 
     void scroll_by(int dy)
     {
@@ -575,10 +613,24 @@ public:
     }
 
 private:
-    struct Page {
-        std::unique_ptr<LumaContainer> c;     // declared first: destroyed last
+        struct Page {
+        Resources res;                        // declared first: destroyed last
+        std::unique_ptr<LumaContainer> c;
         litehtml::document::ptr doc;
+        std::string html;
     };
+    
+    bool build(Page &p, std::string &err)
+    {
+        p.c->vw = w_; p.c->vh = h_;
+        p.doc.reset();                        // free the old document BEFORE building the new one
+        auto d = litehtml::document::createFromString(p.html, p.c.get());
+        if (!d) { err = "could not parse page"; return false; }
+        d->render(PX((float)w_));
+        p.doc = d;
+        return true;
+    }
+    
     void update_height() { content_h_ = iround(std::ceil(page_->doc->height().value())); scroll_by(0); }
 
     FontBank fonts_;
